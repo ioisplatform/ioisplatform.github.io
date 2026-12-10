@@ -2,7 +2,12 @@ import React, { useState, useRef } from 'react';
 import html2canvas from 'html2canvas';
 import { UserProfile, PageType } from '../types';
 import { PLANS, OFFICIAL_PHONE } from '../data/plansData';
-import { OFFICIAL_ROOT_SPONSOR_ID, OFFICIAL_ROOT_SPONSOR_NAME, getReferralLinks } from '../services/userService';
+import {
+  OFFICIAL_ROOT_SPONSOR_ID,
+  OFFICIAL_ROOT_SPONSOR_NAME,
+  getReferralLinks,
+  resolveUserAvatarUrl,
+} from '../services/userService';
 import { 
   Share2, 
   Copy, 
@@ -67,7 +72,10 @@ export const ReferralPromotionModal: React.FC<ReferralPromotionModalProps> = ({
 
   const effectiveSponsorId = currentUser?.userId || OFFICIAL_ROOT_SPONSOR_ID;
   const effectiveUserName = currentUser?.fullName || OFFICIAL_ROOT_SPONSOR_NAME;
-  const effectivePhoto = currentUser?.photoUrl || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400&auto=format&fit=crop&q=80';
+  const effectivePhoto = resolveUserAvatarUrl(
+    currentUser,
+    'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400&auto=format&fit=crop&q=80'
+  );
   const effectiveUserPlan = PLANS.find((p) => p.id === (currentUser?.selectedPlanId || 7)) || PLANS[6];
 
   const refLinks = getReferralLinks(effectiveSponsorId, currentUser?.username || (effectiveSponsorId === OFFICIAL_ROOT_SPONSOR_ID ? 'vikaskumar' : undefined));
@@ -812,7 +820,7 @@ export const ReferralPromotionModal: React.FC<ReferralPromotionModalProps> = ({
                   <div className="p-3.5 rounded-2xl bg-slate-950/90 border border-amber-400/50 flex items-center justify-between gap-3 relative z-10">
                     <div className="flex items-center gap-3 min-w-0">
                       <div className="w-12 h-12 rounded-xl overflow-hidden border-2 border-amber-400 shrink-0 shadow-md">
-                        <img src={effectivePhoto} alt={posterCustomName} crossOrigin="anonymous" className="w-full h-full object-cover" />
+                        <img src={effectivePhoto} alt={posterCustomName} referrerPolicy="no-referrer" className="w-full h-full object-cover object-top" />
                       </div>
                       <div className="min-w-0">
                         <span className="text-[8px] uppercase tracking-wider text-slate-400 font-bold block">

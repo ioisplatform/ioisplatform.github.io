@@ -319,7 +319,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       {/* ================= ONLY 1 CLEAN HEADER AS REQUESTED (PERMANENTLY LOCKED TOP) ================= */}
       <header 
         id="main-header"
-        className="relative shrink-0 w-full backdrop-blur-md border-b-2 transition-colors duration-200 select-none shadow-lg z-30"
+        className="relative shrink-0 w-full backdrop-blur-md border-b-2 transition-colors duration-350 select-none shadow-lg z-30"
         style={{
           backgroundColor: 'var(--surface-bg, #020617)',
           borderColor: 'var(--btn-border, #334155)',
@@ -459,14 +459,27 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <button
                     type="button"
                     onClick={onToggleMode}
-                    className="h-8 w-8 sm:h-8.5 sm:w-8.5 rounded-xl bg-slate-900 border border-slate-700/80 hover:border-amber-400 text-slate-200 transition cursor-pointer flex items-center justify-center shrink-0 active:scale-90"
+                    aria-label={currentMode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+                    aria-pressed={currentMode === 'light'}
+                    className="relative h-8 w-8 sm:h-8.5 sm:w-8.5 rounded-xl bg-amber-50/90 dark:bg-slate-900 border border-amber-300/80 dark:border-slate-700/80 hover:border-amber-400 text-slate-800 dark:text-slate-200 transition-all duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer flex items-center justify-center shrink-0 active:scale-90 overflow-hidden"
                     title={currentMode === 'dark' ? "लाइट मोड" : "डार्क मोड"}
                   >
-                    {currentMode === 'dark' ? (
-                      <Sun className="w-3.5 h-3.5 text-amber-400" />
-                    ) : (
-                      <Moon className="w-3.5 h-3.5 text-indigo-400" />
-                    )}
+                    <span className="relative w-4 h-4 flex items-center justify-center">
+                      <Sun
+                        className={`w-3.5 h-3.5 text-amber-500 dark:text-amber-400 absolute transition-all duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                          currentMode === 'dark'
+                            ? 'opacity-100 rotate-0 scale-100'
+                            : 'opacity-0 rotate-90 scale-50'
+                        }`}
+                      />
+                      <Moon
+                        className={`w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 absolute transition-all duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                          currentMode === 'light'
+                            ? 'opacity-100 rotate-0 scale-100'
+                            : 'opacity-0 -rotate-90 scale-50'
+                        }`}
+                      />
+                    </span>
                   </button>
                 )}
 

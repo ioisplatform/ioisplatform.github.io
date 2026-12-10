@@ -13,7 +13,9 @@ import {
   checkUsernameAvailableAsync,
   OFFICIAL_ROOT_SPONSOR_ID,
   OFFICIAL_ROOT_SPONSOR_NAME,
-  OFFICIAL_ROOT_SPONSOR_USER
+  OFFICIAL_ROOT_SPONSOR_USER,
+  resolveUserAvatarUrl,
+  isDefaultAiAvatarUrl
 } from '../services/userService';
 import { SmartFileUpload } from './SmartFileUpload';
 import { IDCardGenerator } from './IDCardGenerator';
@@ -211,6 +213,7 @@ export const RegistrationPortal: React.FC<RegistrationPortalProps> = ({
     }
 
     setSponsorStatus('checking');
+    setSponsorVerifiedPhoto('');
     setSponsorError('');
 
     try {
@@ -220,15 +223,20 @@ export const RegistrationPortal: React.FC<RegistrationPortalProps> = ({
         setSponsorStatus('valid');
         setSponsorVerifiedName(res.sponsorName || 'सत्यापित स्पॉन्सर');
         setSponsorVerifiedUsername(res.sponsorUsername || '');
-        setSponsorVerifiedPhoto(res.sponsorPhotoUrl || '');
+        const initialPhoto = res.sponsorPhotoUrl
+          ? resolveUserAvatarUrl({ photoUrl: res.sponsorPhotoUrl }, '')
+          : '';
+        setSponsorVerifiedPhoto(initialPhoto);
         setSponsorError('');
         if (canonicalize || canonicalId === rawClean.toUpperCase()) {
           setSponsorId(canonicalId);
         }
-        if (!res.sponsorPhotoUrl) {
+        if (!initialPhoto || isDefaultAiAvatarUrl(initialPhoto)) {
           void getSponsorUserAsync(canonicalId).then((sp) => {
-            if (sp?.photoUrl && sp.photoUrl.trim()) {
-              setSponsorVerifiedPhoto(sp.photoUrl.trim());
+            if (!sp) return;
+            const resolved = resolveUserAvatarUrl(sp, '');
+            if (resolved) {
+              setSponsorVerifiedPhoto(resolved);
             }
           });
         }
@@ -535,7 +543,10 @@ export const RegistrationPortal: React.FC<RegistrationPortalProps> = ({
         sponsorId: sponsorId.trim().toUpperCase() || 'IOIS999VK01',
         paymentUtr: paymentUtr.trim(),
         paymentMode: 'UPI',
-        photoUrl: photoUrl.trim() || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=300&auto=format&fit=crop&q=80',
+        photoUrl: resolveUserAvatarUrl(
+          { photoUrl, googleDrivePhotoLink },
+          OFFICIAL_ROOT_SPONSOR_USER.photoUrl
+        ),
         googleDrivePhotoLink: googleDrivePhotoLink.trim() || undefined,
         paymentScreenshotUrl: paymentScreenshotUrl.trim() || undefined,
         googleDrivePaymentLink: googleDrivePaymentLink.trim() || undefined,
@@ -869,8 +880,11 @@ export const RegistrationPortal: React.FC<RegistrationPortalProps> = ({
                             <img
                               src={sponsorVerifiedPhoto || OFFICIAL_ROOT_SPONSOR_USER.photoUrl}
                               alt={sponsorVerifiedName || 'Verified Sponsor'}
+                              referrerPolicy="no-referrer"
                               onError={(e) => {
-                                (e.currentTarget as HTMLImageElement).src = OFFICIAL_ROOT_SPONSOR_USER.photoUrl;
+                                if (e.currentTarget.src !== OFFICIAL_ROOT_SPONSOR_USER.photoUrl) {
+                                  e.currentTarget.src = OFFICIAL_ROOT_SPONSOR_USER.photoUrl;
+                                }
                               }}
                               className="w-full h-full object-cover object-top"
                             />

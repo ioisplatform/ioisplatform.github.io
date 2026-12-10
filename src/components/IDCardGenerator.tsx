@@ -11,7 +11,10 @@ import {
   validateSponsorIdAsync,
   getSponsorUserAsync,
   findUserById,
-  getReferralLinks
+  getReferralLinks,
+  resolveUserAvatarUrl,
+  hasRealCustomAvatar,
+  isDefaultAiAvatarUrl
 } from '../services/userService';
 import { 
   CreditCard, 
@@ -192,6 +195,20 @@ export const IDCardGenerator: React.FC<IDCardGeneratorProps> = ({
     }
   }, [targetUser]);
 
+  // Hydrate currentUser's sponsor asynchronously when no explicit targetUser was passed (so new user always sees real sponsor photo)
+  useEffect(() => {
+    if (targetUser || !currentUser?.sponsorId) return;
+    let active = true;
+    void getSponsorUserAsync(currentUser.sponsorId).then((sp) => {
+      if (active && sp) {
+        setInspectedSponsorUser(sp);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [targetUser, currentUser?.sponsorId]);
+
   useEffect(() => {
     if (displayUser) {
       setFullName(displayUser.fullName || 'आधिकारिक सदस्य');
@@ -200,20 +217,21 @@ export const IDCardGenerator: React.FC<IDCardGeneratorProps> = ({
       setUserRole(displayUser.role || (isViewingSponsor ? 'आधिकारिक सत्यापित स्पॉन्सर' : 'Official Verified Member'));
       setPhoneNumber(displayUser.mobileNumber || '8877490845');
       setStateRegion(displayUser.state || 'बिहार (IN)');
-      setPhotoUrl(displayUser.photoUrl || '');
+      setPhotoUrl(resolveUserAvatarUrl(displayUser, ''));
     }
   }, [displayUser, isViewingSponsor]);
 
-  // Always hydrate real uploaded photo from server media endpoint if displayUser came from lite directory without photoUrl
+  // Always hydrate real uploaded photo from server media endpoint if displayUser lacks a custom uploaded/Drive photo
   useEffect(() => {
     const uid = displayUser?.userId?.trim();
-    if (!uid || (displayUser?.photoUrl && displayUser.photoUrl.trim())) return;
+    if (!uid || hasRealCustomAvatar(displayUser)) return;
     let active = true;
     fetch(`/api/users/${encodeURIComponent(uid)}/media`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!active || !data?.photoUrl || !String(data.photoUrl).trim()) return;
         const realPhoto = String(data.photoUrl).trim();
+        if (isDefaultAiAvatarUrl(realPhoto)) return;
         setPhotoUrl(realPhoto);
         if (viewMode === 'sponsor_card') {
           setInspectedSponsorUser((prev) =>
@@ -227,7 +245,7 @@ export const IDCardGenerator: React.FC<IDCardGeneratorProps> = ({
     return () => {
       active = false;
     };
-  }, [displayUser?.userId, displayUser?.photoUrl, viewMode]);
+  }, [displayUser?.userId, displayUser?.photoUrl, displayUser?.googleDrivePhotoLink, viewMode]);
 
   const handleInspectSponsor = async () => {
     const clean = sponsorSearchInput.trim().toUpperCase();
@@ -321,9 +339,14 @@ export const IDCardGenerator: React.FC<IDCardGeneratorProps> = ({
   const effectiveShowUpi = isCardOwner ? (privacyMode === 'private' || privacySettings.showUpi) : (isSponsorPreview ? false : privacySettings.showUpi);
 
   // Real user uploaded photo (displayed authentically on card)
-  const rawPhoto = (displayUser?.photoUrl || photoUrl || '').trim();
   const displayPhoto = effectiveShowPhoto
-    ? (rawPhoto || PRESET_AVATARS[0].url)
+    ? resolveUserAvatarUrl(
+        {
+          photoUrl: photoUrl || displayUser?.photoUrl,
+          googleDrivePhotoLink: displayUser?.googleDrivePhotoLink,
+        },
+        PRESET_AVATARS[0].url
+      )
     : PRESET_AVATARS[0].url;
 
   // Real full name
@@ -1452,9 +1475,11 @@ export const IDCardGenerator: React.FC<IDCardGeneratorProps> = ({
                               <img
                                 src={displayPhoto}
                                 alt={displayFullName}
-                                crossOrigin="anonymous"
+                                referrerPolicy="no-referrer"
                                 onError={(e) => {
-                                  (e.currentTarget as HTMLImageElement).src = PRESET_AVATARS[0].url;
+                                  if (e.currentTarget.src !== PRESET_AVATARS[0].url) {
+                                    e.currentTarget.src = PRESET_AVATARS[0].url;
+                                  }
                                 }}
                                 className="w-full h-full object-cover object-top"
                               />
@@ -1692,9 +1717,11 @@ export const IDCardGenerator: React.FC<IDCardGeneratorProps> = ({
                               <img
                                 src={displayPhoto}
                                 alt={displayFullName}
-                                crossOrigin="anonymous"
+                                referrerPolicy="no-referrer"
                                 onError={(e) => {
-                                  (e.currentTarget as HTMLImageElement).src = PRESET_AVATARS[0].url;
+                                  if (e.currentTarget.src !== PRESET_AVATARS[0].url) {
+                                    e.currentTarget.src = PRESET_AVATARS[0].url;
+                                  }
                                 }}
                                 className="w-full h-full object-cover object-top"
                               />

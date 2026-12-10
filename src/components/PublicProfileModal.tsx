@@ -3,7 +3,13 @@ import { createPortal } from 'react-dom';
 import { UserProfile, FriendRequest, ProfileVisitLog } from '../types';
 import { PLANS } from '../data/plansData';
 import { getProfileFrameById } from '../data/profileFramesData';
-import { findUserById, getShortSponsorUrl } from '../services/userService';
+import {
+  findUserById,
+  getShortSponsorUrl,
+  getSponsorUserAsync,
+  resolveUserAvatarUrl,
+  hasRealCustomAvatar,
+} from '../services/userService';
 import {
   recordProfileVisitAsync,
   toggleProfileLikeAsync,
@@ -69,7 +75,7 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
 
     if (resolved) {
       setTargetUser(resolved);
-      setImgSrc(resolved.photoUrl?.trim() || FALLBACK_AVATAR);
+      setImgSrc(resolveUserAvatarUrl(resolved, FALLBACK_AVATAR));
       setViewsCount(resolved.profileViews || 0);
       setLikes(Array.isArray(resolved.profileLikes) ? resolved.profileLikes : []);
     }
@@ -84,14 +90,26 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
       try {
         const boot = await fetchSocialBootstrapAsync(currentUser?.userId || uid);
         if (!active) return;
-        const freshTarget = boot.directory.find(
+        let freshTarget = boot.directory.find(
           (u) =>
             u.userId?.toUpperCase() === uid.toUpperCase() ||
             (u.username && u.username.toLowerCase() === uid.toLowerCase().replace(/^@/, ''))
         );
-        if (freshTarget) {
+        if (freshTarget && !hasRealCustomAvatar(freshTarget)) {
+          const full = await getSponsorUserAsync(freshTarget.userId);
+          if (full && hasRealCustomAvatar(full)) {
+            freshTarget = { ...freshTarget, photoUrl: full.photoUrl, googleDrivePhotoLink: full.googleDrivePhotoLink };
+          }
+        } else if (!freshTarget && !hasRealCustomAvatar(resolved)) {
+          const full = await getSponsorUserAsync(uid);
+          if (full && active) {
+            setTargetUser(full);
+            setImgSrc(resolveUserAvatarUrl(full, FALLBACK_AVATAR));
+          }
+        }
+        if (freshTarget && active) {
           setTargetUser(freshTarget);
-          setImgSrc(freshTarget.photoUrl?.trim() || FALLBACK_AVATAR);
+          setImgSrc(resolveUserAvatarUrl(freshTarget, FALLBACK_AVATAR));
           setViewsCount(freshTarget.profileViews || 0);
           setLikes(Array.isArray(freshTarget.profileLikes) ? freshTarget.profileLikes : []);
         }

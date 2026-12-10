@@ -19,6 +19,12 @@ import {
   updateGroupMemberAsync,
 } from '../services/socialChatService';
 import {
+  getSponsorUserAsync,
+  resolveUserAvatarUrl,
+  hasRealCustomAvatar,
+  DEFAULT_AI_AVATAR_URL,
+} from '../services/userService';
+import {
   MessageSquare,
   Users,
   UserPlus,
@@ -293,10 +299,30 @@ export const IoisChatHelpHub: React.FC<IoisChatHelpHubProps> = ({
     );
   });
 
-  // Sponsor user shortcut
-  const mySponsor = currentUser.sponsorId
+  // Sponsor user shortcut (with async real-photo hydration fallback)
+  const mySponsorFromDir = currentUser.sponsorId
     ? otherMembers.find((u) => u.userId?.toUpperCase() === currentUser.sponsorId?.toUpperCase())
     : undefined;
+  const [hydratedSponsor, setHydratedSponsor] = useState<UserProfile | undefined>(undefined);
+
+  useEffect(() => {
+    if (!currentUser.sponsorId) return;
+    if (mySponsorFromDir && hasRealCustomAvatar(mySponsorFromDir)) {
+      setHydratedSponsor(undefined);
+      return;
+    }
+    let active = true;
+    void getSponsorUserAsync(currentUser.sponsorId).then((sp) => {
+      if (active && sp) {
+        setHydratedSponsor(sp);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [currentUser.sponsorId, mySponsorFromDir?.photoUrl]);
+
+  const mySponsor = hydratedSponsor || mySponsorFromDir;
 
   // Friendships breakdown
   const incomingRequests = friendRequests.filter(
@@ -468,9 +494,10 @@ export const IoisChatHelpHub: React.FC<IoisChatHelpHubProps> = ({
                   >
                     <div className={`w-10 h-10 shrink-0 ${getProfileFrameById(mySponsor.profileFrameId).cssClass || getProfileFrameById(mySponsor.profileFrameId).effectClass}`}>
                       <img
-                        src={mySponsor.photoUrl?.trim() || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80'}
+                        src={resolveUserAvatarUrl(mySponsor, DEFAULT_AI_AVATAR_URL)}
                         alt={mySponsor.fullName}
-                        className="w-full h-full object-cover rounded-full"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover object-top rounded-full"
                       />
                     </div>
                     <div className="min-w-0 flex-1">
@@ -512,9 +539,10 @@ export const IoisChatHelpHub: React.FC<IoisChatHelpHubProps> = ({
                       >
                         <div className={`w-10 h-10 shrink-0 ${getProfileFrameById(u.profileFrameId).cssClass || getProfileFrameById(u.profileFrameId).effectClass}`}>
                           <img
-                            src={u.photoUrl?.trim() || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80'}
+                            src={resolveUserAvatarUrl(u, DEFAULT_AI_AVATAR_URL)}
                             alt={u.fullName}
-                            className="w-full h-full object-cover rounded-full"
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover object-top rounded-full"
                           />
                         </div>
                         <div className="min-w-0 flex-1">
@@ -612,13 +640,13 @@ export const IoisChatHelpHub: React.FC<IoisChatHelpHubProps> = ({
                         >
                           <div className="flex items-center gap-2">
                             <img
-                              src={
-                                sender?.photoUrl ||
-                                req.fromUserPhotoUrl ||
-                                'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100'
-                              }
+                              src={resolveUserAvatarUrl(
+                                sender || { photoUrl: req.fromUserPhotoUrl },
+                                DEFAULT_AI_AVATAR_URL
+                              )}
                               alt={sender?.fullName || req.fromUserId}
-                              className="w-8 h-8 rounded-full object-cover shrink-0"
+                              referrerPolicy="no-referrer"
+                              className="w-8 h-8 rounded-full object-cover object-top shrink-0"
                             />
                             <div className="min-w-0 flex-1">
                               <p className="text-xs font-bold text-white truncate">
@@ -697,9 +725,10 @@ export const IoisChatHelpHub: React.FC<IoisChatHelpHubProps> = ({
                       >
                         <div className="flex items-center gap-2 min-w-0 flex-1">
                           <img
-                            src={f.photoUrl?.trim() || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80'}
+                            src={resolveUserAvatarUrl(f, DEFAULT_AI_AVATAR_URL)}
                             alt={f.fullName}
-                            className="w-8 h-8 rounded-full object-cover shrink-0"
+                            referrerPolicy="no-referrer"
+                            className="w-8 h-8 rounded-full object-cover object-top shrink-0"
                           />
                           <div className="min-w-0">
                             <p className="text-xs font-bold text-white truncate">{f.fullName}</p>
@@ -758,9 +787,10 @@ export const IoisChatHelpHub: React.FC<IoisChatHelpHubProps> = ({
                       <div className="flex items-center gap-2.5">
                         <div className={`w-10 h-10 shrink-0 ${getProfileFrameById(u.profileFrameId).cssClass || getProfileFrameById(u.profileFrameId).effectClass}`}>
                           <img
-                            src={u.photoUrl?.trim() || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80'}
+                            src={resolveUserAvatarUrl(u, DEFAULT_AI_AVATAR_URL)}
                             alt={u.fullName}
-                            className="w-full h-full object-cover rounded-full"
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover object-top rounded-full"
                           />
                         </div>
                         <div className="min-w-0 flex-1">
@@ -851,9 +881,10 @@ export const IoisChatHelpHub: React.FC<IoisChatHelpHubProps> = ({
                         }`}
                       >
                         <img
-                          src={activePeerUser.photoUrl?.trim() || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80'}
+                          src={resolveUserAvatarUrl(activePeerUser, DEFAULT_AI_AVATAR_URL)}
                           alt={activePeerUser.fullName}
-                          className="w-full h-full object-cover rounded-full"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover object-top rounded-full"
                         />
                       </div>
                       <div className="min-w-0">

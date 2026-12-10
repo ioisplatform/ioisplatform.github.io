@@ -61,6 +61,99 @@ let lastUsersFetchCompletedAt = 0;
 let lastSavedUsersSig = '';
 let lastSavedCurrentUserSig = '';
 
+export const DEFAULT_AI_AVATAR_MARKER = 'photo-1534528741775-53994a69daeb';
+export const DEFAULT_AI_AVATAR_URL =
+  'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=300&auto=format&fit=crop&q=80';
+
+export const isDefaultAiAvatarUrl = (url?: string | null): boolean => {
+  if (!url || typeof url !== 'string') return true;
+  const trimmed = url.trim();
+  if (!trimmed) return true;
+  return trimmed.includes(DEFAULT_AI_AVATAR_MARKER);
+};
+
+export const extractGoogleDriveFileId = (url?: string | null): string | null => {
+  if (!url || typeof url !== 'string') return null;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.startsWith('data:')) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    const host = parsed.hostname.toLowerCase();
+    const isDriveHost =
+      host === 'drive.google.com' ||
+      host === 'docs.google.com' ||
+      host.endsWith('.googleusercontent.com');
+    if (!isDriveHost) return null;
+
+    const pathMatch =
+      parsed.pathname.match(/\/file\/d\/([a-zA-Z0-9_-]{10,})/) ||
+      parsed.pathname.match(/\/d\/([a-zA-Z0-9_-]{10,})/);
+    const paramId = parsed.searchParams.get('id');
+    const candidate = pathMatch?.[1] || paramId || '';
+    return /^[a-zA-Z0-9_-]{10,}$/.test(candidate) ? candidate : null;
+  } catch {
+    return null;
+  }
+};
+
+export const convertDriveLinkToImageUrl = (url?: string | null): string => {
+  const fileId = extractGoogleDriveFileId(url);
+  if (!fileId) return '';
+  return `https://drive.google.com/thumbnail?id=${fileId}&sz=w600`;
+};
+
+const sanitizeSafeImageSrc = (url?: string | null): string => {
+  if (!url || typeof url !== 'string') return '';
+  const trimmed = url.trim();
+  if (!trimmed) return '';
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith('javascript:') || lower.startsWith('vbscript:') || lower.startsWith('data:')) {
+    return '';
+  }
+  if (trimmed.startsWith('/')) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return trimmed;
+    }
+  } catch {}
+  return '';
+};
+
+export const resolveUserAvatarUrl = (
+  user?: Partial<UserProfile> | null,
+  fallbackUrl: string = DEFAULT_AI_AVATAR_URL
+): string => {
+  if (!user) return fallbackUrl;
+  const rawPhoto = typeof user.photoUrl === 'string' ? user.photoUrl.trim() : '';
+  if (rawPhoto && !isDefaultAiAvatarUrl(rawPhoto)) {
+    const driveConverted = convertDriveLinkToImageUrl(rawPhoto);
+    if (driveConverted) return driveConverted;
+    const safe = sanitizeSafeImageSrc(rawPhoto);
+    if (safe) return safe;
+  }
+  const driveFromLink = convertDriveLinkToImageUrl(user.googleDrivePhotoLink);
+  if (driveFromLink) return driveFromLink;
+  if (rawPhoto) {
+    const safeFallback = sanitizeSafeImageSrc(rawPhoto);
+    if (safeFallback) return safeFallback;
+  }
+  return fallbackUrl;
+};
+
+export const hasRealCustomAvatar = (user?: Partial<UserProfile> | null): boolean => {
+  if (!user) return false;
+  const rawPhoto = typeof user.photoUrl === 'string' ? user.photoUrl.trim() : '';
+  if (rawPhoto && !isDefaultAiAvatarUrl(rawPhoto)) {
+    return Boolean(convertDriveLinkToImageUrl(rawPhoto) || sanitizeSafeImageSrc(rawPhoto));
+  }
+  return Boolean(convertDriveLinkToImageUrl(user.googleDrivePhotoLink));
+};
+
 export const isFirestoreInQuotaCooldown = (): boolean => {
   if (typeof window === 'undefined') return false;
   try {
@@ -560,7 +653,19 @@ export const mergeUserLists = (...lists: (UserProfile[] | undefined | null)[]): 
         const isApproved = existing.paymentStatus === 'approved' || cleanInput.paymentStatus === 'approved';
         merged.userId = existing.userId || key;
         merged.paymentStatus = isApproved ? 'approved' : (cleanInput.paymentStatus || existing.paymentStatus);
-        merged.photoUrl = cleanInput.photoUrl || existing.photoUrl;
+        const incPhoto = typeof cleanInput.photoUrl === 'string' ? cleanInput.photoUrl.trim() : '';
+        const extPhoto = typeof existing.photoUrl === 'string' ? existing.photoUrl.trim() : '';
+        const incIsReal = Boolean(incPhoto && !isDefaultAiAvatarUrl(incPhoto));
+        const extIsReal = Boolean(extPhoto && !isDefaultAiAvatarUrl(extPhoto));
+        merged.photoUrl = incIsReal
+          ? incPhoto
+          : extIsReal
+            ? extPhoto
+            : (incPhoto || extPhoto || undefined);
+        merged.googleDrivePhotoLink =
+          (cleanInput.googleDrivePhotoLink && cleanInput.googleDrivePhotoLink.trim()) ||
+          (existing.googleDrivePhotoLink && existing.googleDrivePhotoLink.trim()) ||
+          undefined;
         merged.paymentScreenshotUrl = cleanInput.paymentScreenshotUrl || existing.paymentScreenshotUrl;
         merged.password = (cleanInput.password && cleanInput.password.trim()) ? cleanInput.password : existing.password;
         merged.passwordProtected = Boolean(cleanInput.passwordProtected || existing.passwordProtected || merged.password);
@@ -1203,18 +1308,25 @@ export const getSponsorUserAsync = async (sponsorId?: string | null): Promise<Us
   const cleanLower = rawIdentifier.toLowerCase();
 
   const localMatch = findUserById(rawIdentifier);
-  if (localMatch && localMatch.photoUrl && localMatch.photoUrl.trim()) {
-    return localMatch;
+  if (localMatch && hasRealCustomAvatar(localMatch)) {
+    const resolvedPhoto = resolveUserAvatarUrl(localMatch, '');
+    return resolvedPhoto && resolvedPhoto !== localMatch.photoUrl
+      ? { ...localMatch, photoUrl: resolvedPhoto }
+      : localMatch;
   }
 
   const cached = sponsorProfileCache.get(cleanId) || sponsorProfileCache.get(cleanLower);
-  if (cached && cached.photoUrl && cached.photoUrl.trim()) {
-    return cached;
+  if (cached && hasRealCustomAvatar(cached)) {
+    const resolvedPhoto = resolveUserAvatarUrl(cached, '');
+    return resolvedPhoto && resolvedPhoto !== cached.photoUrl
+      ? { ...cached, photoUrl: resolvedPhoto }
+      : cached;
   }
 
   const hydratePhotoAndCache = async (userObj: UserProfile): Promise<UserProfile> => {
     let hydrated = { ...userObj };
-    if ((!hydrated.photoUrl || !hydrated.photoUrl.trim()) && hydrated.userId) {
+    const currentReal = hasRealCustomAvatar(hydrated);
+    if (!currentReal && hydrated.userId) {
       try {
         const mediaCtrl = new AbortController();
         const mtid = setTimeout(() => mediaCtrl.abort(), 3500);
@@ -1224,22 +1336,48 @@ export const getSponsorUserAsync = async (sponsorId?: string | null): Promise<Us
         clearTimeout(mtid);
         if (mediaRes.ok) {
           const mediaData = await mediaRes.json().catch(() => null);
-          if (mediaData?.photoUrl && String(mediaData.photoUrl).trim()) {
-            hydrated = { ...hydrated, photoUrl: String(mediaData.photoUrl).trim() };
+          const fetchedPhoto = mediaData?.photoUrl ? String(mediaData.photoUrl).trim() : '';
+          if (fetchedPhoto && (!isDefaultAiAvatarUrl(fetchedPhoto) || !hydrated.photoUrl)) {
+            hydrated = { ...hydrated, photoUrl: fetchedPhoto };
           }
         }
       } catch {}
     }
+
+    if (!hasRealCustomAvatar(hydrated) && db && !isFirestoreInQuotaCooldown() && hydrated.userId) {
+      try {
+        const mediaSnap = await Promise.race([
+          getDoc(doc(db, 'user_media', hydrated.userId.trim().toUpperCase())),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
+        ]);
+        if (mediaSnap && mediaSnap.exists()) {
+          const md = mediaSnap.data() as { photoUrl?: string };
+          if (md?.photoUrl && !isDefaultAiAvatarUrl(md.photoUrl)) {
+            hydrated = { ...hydrated, photoUrl: md.photoUrl };
+          }
+        }
+      } catch {}
+    }
+
+    const bestPhoto = resolveUserAvatarUrl(hydrated, '');
+    if (bestPhoto) {
+      hydrated = { ...hydrated, photoUrl: bestPhoto };
+    }
+
     sponsorProfileCache.set(hydrated.userId.toUpperCase(), hydrated);
     if (hydrated.username) {
       sponsorProfileCache.set(hydrated.username.toLowerCase().replace(/^@/, ''), hydrated);
     }
-    if (hydrated.photoUrl && hydrated.photoUrl.trim() && memoryUsers) {
+    if (hydrated.photoUrl && !isDefaultAiAvatarUrl(hydrated.photoUrl) && memoryUsers) {
       const idx = memoryUsers.findIndex(
         (u) => u && u.userId?.toUpperCase() === hydrated.userId.toUpperCase()
       );
-      if (idx !== -1 && !memoryUsers[idx].photoUrl) {
-        memoryUsers[idx] = { ...memoryUsers[idx], photoUrl: hydrated.photoUrl };
+      if (idx !== -1 && (!memoryUsers[idx].photoUrl || isDefaultAiAvatarUrl(memoryUsers[idx].photoUrl))) {
+        memoryUsers[idx] = {
+          ...memoryUsers[idx],
+          photoUrl: hydrated.photoUrl,
+          ...(hydrated.googleDrivePhotoLink ? { googleDrivePhotoLink: hydrated.googleDrivePhotoLink } : {}),
+        };
       }
     }
     return hydrated;
@@ -1274,7 +1412,13 @@ export const getSponsorUserAsync = async (sponsorId?: string | null): Promise<Us
       const data = await res.json();
       if (data && data.isValid && data.sponsorId) {
         const localResolved = findUserById(data.sponsorId);
-        if (localResolved && localResolved.photoUrl && localResolved.photoUrl.trim()) {
+        const serverPhoto =
+          resolveUserAvatarUrl(
+            { photoUrl: data.photoUrl, googleDrivePhotoLink: data.googleDrivePhotoLink },
+            ''
+          ) || '';
+
+        if (localResolved && hasRealCustomAvatar(localResolved) && (!serverPhoto || isDefaultAiAvatarUrl(serverPhoto))) {
           return localResolved;
         }
 
@@ -1298,16 +1442,23 @@ export const getSponsorUserAsync = async (sponsorId?: string | null): Promise<Us
           email: localResolved?.email || 's***r@iois.in',
           selectedPlanId: localResolved?.selectedPlanId || 7,
           role: localResolved?.role || 'आधिकारिक सत्यापित स्पॉन्सर',
-          photoUrl: (data.photoUrl && String(data.photoUrl).trim()) || localResolved?.photoUrl || OFFICIAL_ROOT_SPONSOR_USER.photoUrl,
+          profileFrameId: data.profileFrameId || localResolved?.profileFrameId,
+          googleDrivePhotoLink: data.googleDrivePhotoLink || localResolved?.googleDrivePhotoLink,
+          photoUrl:
+            (serverPhoto && !isDefaultAiAvatarUrl(serverPhoto) ? serverPhoto : '') ||
+            (localResolved?.photoUrl && !isDefaultAiAvatarUrl(localResolved.photoUrl) ? localResolved.photoUrl : '') ||
+            '',
           paymentStatus: localResolved?.paymentStatus || 'approved',
           createdAt: localResolved?.createdAt || new Date().toISOString(),
         };
-        return await hydratePhotoAndCache(fallbackBase);
+        const resolvedFallback = await hydratePhotoAndCache(fallbackBase);
+        if (!resolvedFallback.photoUrl) {
+          resolvedFallback.photoUrl = OFFICIAL_ROOT_SPONSOR_USER.photoUrl;
+        }
+        return resolvedFallback;
       }
     }
   } catch {}
-
-  if (localMatch) return localMatch;
 
   // 3. Firestore Direct Fallback (by User ID or Username)
   if (db && !isFirestoreInQuotaCooldown()) {
@@ -1337,6 +1488,11 @@ export const getSponsorUserAsync = async (sponsorId?: string | null): Promise<Us
     } catch (e) {
       markFirestoreQuotaExhausted(e);
     }
+  }
+
+  if (localMatch) {
+    const resolved = resolveUserAvatarUrl(localMatch, '');
+    return resolved ? { ...localMatch, photoUrl: resolved } : localMatch;
   }
 
   return null;
@@ -1634,16 +1790,21 @@ export const validateSponsorIdAsync = async (
   const clean = rawStripped.toUpperCase();
   const cleanLower = rawStripped.toLowerCase();
 
-  // 1. Root Master Sponsor Check
+  const isRootIdentifier =
+    clean === OFFICIAL_ROOT_SPONSOR_ID || cleanLower === 'vikaskumar' || cleanLower === 'vikas01';
   const users = localUsers || getAllUsers();
-  if (clean === OFFICIAL_ROOT_SPONSOR_ID || cleanLower === 'vikaskumar' || cleanLower === 'vikas01') {
-    const rootLocal = users.find((u) => u && u.userId?.trim().toUpperCase() === OFFICIAL_ROOT_SPONSOR_ID);
+
+  // 1. Root Master Sponsor Check (only short-circuit immediately if local copy already holds real custom photo)
+  const rootLocal = isRootIdentifier
+    ? users.find((u) => u && u.userId?.trim().toUpperCase() === OFFICIAL_ROOT_SPONSOR_ID)
+    : undefined;
+  if (isRootIdentifier && rootLocal && hasRealCustomAvatar(rootLocal)) {
     return {
       isValid: true,
       sponsorId: OFFICIAL_ROOT_SPONSOR_ID,
-      sponsorUsername: rootLocal?.username || OFFICIAL_ROOT_SPONSOR_USER.username || 'vikaskumar',
-      sponsorName: rootLocal?.fullName || OFFICIAL_ROOT_SPONSOR_NAME,
-      sponsorPhotoUrl: (rootLocal?.photoUrl && rootLocal.photoUrl.trim()) || OFFICIAL_ROOT_SPONSOR_USER.photoUrl,
+      sponsorUsername: rootLocal.username || OFFICIAL_ROOT_SPONSOR_USER.username || 'vikaskumar',
+      sponsorName: rootLocal.fullName || OFFICIAL_ROOT_SPONSOR_NAME,
+      sponsorPhotoUrl: resolveUserAvatarUrl(rootLocal, OFFICIAL_ROOT_SPONSOR_USER.photoUrl),
     };
   }
   if (clean === ACC_LEGACY_SPONSOR_ID) {
@@ -1651,27 +1812,28 @@ export const validateSponsorIdAsync = async (
       isValid: true,
       sponsorId: ACC_LEGACY_SPONSOR_ID,
       sponsorName: ACC_LEGACY_SPONSOR_NAME,
+      sponsorPhotoUrl: ACC_LEGACY_SPONSOR_USER.photoUrl,
     };
   }
 
-  // 2. Local Users Cache Check (By User ID or Username) — only short-circuit if real photoUrl is present
+  // 2. Local Users Cache Check (By User ID or Username) — only short-circuit if authentic custom/Drive photo exists
   const localMatch = users.find((u) => {
     if (!u) return false;
     const uidMatch = u.userId && u.userId.trim().toUpperCase() === clean;
     const unameMatch = u.username && u.username.trim().toLowerCase().replace(/^@/, '') === cleanLower;
     return uidMatch || unameMatch;
   });
-  if (localMatch && localMatch.photoUrl && localMatch.photoUrl.trim()) {
+  if (localMatch && hasRealCustomAvatar(localMatch)) {
     return {
       isValid: true,
       sponsorId: localMatch.userId,
       sponsorUsername: localMatch.username || undefined,
       sponsorName: localMatch.fullName || 'सत्यापित सदस्य',
-      sponsorPhotoUrl: localMatch.photoUrl.trim(),
+      sponsorPhotoUrl: resolveUserAvatarUrl(localMatch, ''),
     };
   }
 
-  // 3. Fast Server API Check (returns real uploaded photoUrl even when lite cache stripped it)
+  // 3. Fast Server API Check (returns real uploaded photoUrl & Drive link even when lite cache stripped it)
   try {
     const controller = new AbortController();
     const tid = setTimeout(() => controller.abort(), 3500);
@@ -1682,18 +1844,41 @@ export const validateSponsorIdAsync = async (
     const { isJson, data } = await parseJsonResponseSafe(res);
     if (isJson && res.ok && data) {
       if (data.isValid) {
+        const resolvedServerPhoto = resolveUserAvatarUrl(
+          {
+            photoUrl: data.photoUrl || localMatch?.photoUrl,
+            googleDrivePhotoLink: data.googleDrivePhotoLink || localMatch?.googleDrivePhotoLink,
+          },
+          ''
+        );
+        if (resolvedServerPhoto && !isDefaultAiAvatarUrl(resolvedServerPhoto) && memoryUsers && data.sponsorId) {
+          const idx = memoryUsers.findIndex(
+            (u) => u && u.userId?.toUpperCase() === String(data.sponsorId).trim().toUpperCase()
+          );
+          if (idx !== -1 && (!memoryUsers[idx].photoUrl || isDefaultAiAvatarUrl(memoryUsers[idx].photoUrl))) {
+            memoryUsers[idx] = {
+              ...memoryUsers[idx],
+              photoUrl: resolvedServerPhoto,
+              ...(data.googleDrivePhotoLink ? { googleDrivePhotoLink: data.googleDrivePhotoLink } : {}),
+            };
+          }
+        }
         return {
           isValid: true,
           sponsorId: data.sponsorId || clean,
           sponsorUsername: data.sponsorUsername || undefined,
           sponsorName: data.sponsorName || 'सत्यापित सदस्य',
-          sponsorPhotoUrl: (data.photoUrl && String(data.photoUrl).trim()) || localMatch?.photoUrl || '',
+          sponsorPhotoUrl:
+            resolvedServerPhoto ||
+            (isRootIdentifier ? OFFICIAL_ROOT_SPONSOR_USER.photoUrl : ''),
         };
       }
-      return {
-        isValid: false,
-        error: `अमान्य स्पॉन्सर ID "${rawStripped}"! यह स्पॉन्सर सिस्टम में मौजूद नहीं है। कोई भी रैंडम स्पॉन्सर ID स्वीकार्य नहीं है। कृपया सही स्पॉन्सर ID दर्ज करें या डिफ़ॉल्ट "${OFFICIAL_ROOT_SPONSOR_ID}" का उपयोग करें।`,
-      };
+      if (!isRootIdentifier) {
+        return {
+          isValid: false,
+          error: `अमान्य स्पॉन्सर ID "${rawStripped}"! यह स्पॉन्सर सिस्टम में मौजूद नहीं है। कोई भी रैंडम स्पॉन्सर ID स्वीकार्य नहीं है। कृपया सही स्पॉन्सर ID दर्ज करें या डिफ़ॉल्ट "${OFFICIAL_ROOT_SPONSOR_ID}" का उपयोग करें।`,
+        };
+      }
     }
   } catch (e) {
     console.warn('Server sponsor check note:', e);
@@ -1705,46 +1890,69 @@ export const validateSponsorIdAsync = async (
       sponsorId: localMatch.userId,
       sponsorUsername: localMatch.username || undefined,
       sponsorName: localMatch.fullName || 'सत्यापित सदस्य',
-      sponsorPhotoUrl: localMatch.photoUrl || '',
+      sponsorPhotoUrl: resolveUserAvatarUrl(localMatch, ''),
     };
   }
 
-  // 4. Firestore Cloud Check fallback (Direct document lookup + username query, quota-guarded)
+  // 4. Firestore Cloud Check fallback (Direct document lookup + username query + user_media fallback)
   if (db && !isFirestoreInQuotaCooldown()) {
     try {
-      const docRef = doc(db, 'users', clean);
+      const targetDocId = isRootIdentifier ? OFFICIAL_ROOT_SPONSOR_ID : clean;
+      const docRef = doc(db, 'users', targetDocId);
       const snap = await Promise.race([
         getDoc(docRef),
         new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
       ]);
-      if (snap && snap.exists()) {
-        const data = snap.data() as UserProfile;
-        return {
-          isValid: true,
-          sponsorId: data.userId || clean,
-          sponsorUsername: data.username || undefined,
-          sponsorName: data.fullName || 'सत्यापित सदस्य',
-        };
-      }
-      if (cleanLower) {
+      let fsUser: UserProfile | null = snap && snap.exists() ? (snap.data() as UserProfile) : null;
+      if (!fsUser && cleanLower) {
         const qSnap = await Promise.race([
           getDocs(query(collection(db, 'users'), where('username', '==', cleanLower), limit(1))),
           new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
         ]);
         if (qSnap && !qSnap.empty) {
-          const data = qSnap.docs[0].data() as UserProfile;
-          return {
-            isValid: true,
-            sponsorId: data.userId || clean,
-            sponsorUsername: data.username || cleanLower,
-            sponsorName: data.fullName || 'सत्यापित सदस्य',
-          };
+          fsUser = qSnap.docs[0].data() as UserProfile;
         }
+      }
+      if (fsUser) {
+        if (!hasRealCustomAvatar(fsUser) && fsUser.userId) {
+          try {
+            const mediaSnap = await Promise.race([
+              getDoc(doc(db, 'user_media', fsUser.userId.trim().toUpperCase())),
+              new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
+            ]);
+            if (mediaSnap && mediaSnap.exists()) {
+              const md = mediaSnap.data() as { photoUrl?: string };
+              if (md?.photoUrl && !isDefaultAiAvatarUrl(md.photoUrl)) {
+                fsUser = { ...fsUser, photoUrl: md.photoUrl };
+              }
+            }
+          } catch {}
+        }
+        return {
+          isValid: true,
+          sponsorId: fsUser.userId || targetDocId,
+          sponsorUsername: fsUser.username || (cleanLower || undefined),
+          sponsorName: fsUser.fullName || 'सत्यापित सदस्य',
+          sponsorPhotoUrl: resolveUserAvatarUrl(
+            fsUser,
+            isRootIdentifier ? OFFICIAL_ROOT_SPONSOR_USER.photoUrl : ''
+          ),
+        };
       }
     } catch (e) {
       markFirestoreQuotaExhausted(e);
       console.warn('Firestore sponsor check note:', e);
     }
+  }
+
+  if (isRootIdentifier) {
+    return {
+      isValid: true,
+      sponsorId: OFFICIAL_ROOT_SPONSOR_ID,
+      sponsorUsername: rootLocal?.username || OFFICIAL_ROOT_SPONSOR_USER.username || 'vikaskumar',
+      sponsorName: rootLocal?.fullName || OFFICIAL_ROOT_SPONSOR_NAME,
+      sponsorPhotoUrl: resolveUserAvatarUrl(rootLocal, OFFICIAL_ROOT_SPONSOR_USER.photoUrl),
+    };
   }
 
   // 5. If not found in any source -> Strictly Invalid Random Sponsor ID!
@@ -2494,6 +2702,10 @@ export const registerNewUserAsync = async (
   const plan = PLANS.find((p) => p.id === data.selectedPlanId) || PLANS[0];
   const userId = generateCustomIOISUserId(nameCheck.cleanName, plan.price, currentUsers);
   
+  const resolvedRegPhoto = resolveUserAvatarUrl(
+    { photoUrl: data.photoUrl, googleDrivePhotoLink: data.googleDrivePhotoLink },
+    DEFAULT_AI_AVATAR_URL
+  );
   const newUser: UserProfile = {
     ...data,
     ...(cleanCustomUsername ? { username: cleanCustomUsername } : { username: undefined }),
@@ -2501,6 +2713,7 @@ export const registerNewUserAsync = async (
     mobileNumber: mobileCheck.cleanDigits,
     email: data.email ? data.email.trim().toLowerCase() : `${mobileCheck.cleanDigits}@iois.in`,
     sponsorId: sponsorCheck.sponsorId || OFFICIAL_ROOT_SPONSOR_ID,
+    photoUrl: resolvedRegPhoto,
     userId,
     paymentStatus: 'pending',
     createdAt: new Date().toISOString(),
@@ -2808,6 +3021,7 @@ export const updateUserProfile = (updatedProfile: UserProfile): UserProfile => {
       { key: 'gender', label: 'जेंडर' },
       { key: 'qualification', label: 'शैक्षणिक योग्यता' },
       { key: 'photoUrl', label: 'प्रोफाइल फोटो' },
+      { key: 'profileFrameId', label: '3D / 4D / 8D / 16D प्रोफाइल फ्रेम' },
       { key: 'paymentUtr', label: 'UTR नंबर' },
       { key: 'paymentScreenshotUrl', label: 'पेमेंट स्क्रीनशॉट' },
       { key: 'emergencyContact', label: 'आपातकालीन संपर्क' },
@@ -3849,9 +4063,10 @@ export const registerMemberBySponsorAsync = async (
     paymentScreenshotUrl: payload.paymentScreenshotUrl || '',
     googleDrivePaymentLink: payload.googleDrivePaymentLink?.trim() || undefined,
     role: payload.role?.trim() || 'Verified Elite Member',
-    photoUrl:
-      payload.photoUrl?.trim() ||
-      'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=300&auto=format&fit=crop&q=80',
+    photoUrl: resolveUserAvatarUrl(
+      { photoUrl: payload.photoUrl, googleDrivePhotoLink: payload.googleDrivePhotoLink },
+      DEFAULT_AI_AVATAR_URL
+    ),
     googleDrivePhotoLink: payload.googleDrivePhotoLink?.trim() || undefined,
     paymentStatus: 'pending',
     createdAt: new Date().toISOString(),

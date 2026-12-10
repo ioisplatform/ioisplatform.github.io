@@ -38,15 +38,15 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/75 backdrop-blur-md animate-fadeIn">
       <div 
-        className="w-full max-w-md rounded-3xl p-5 sm:p-6 shadow-2xl border transition-all duration-300 relative overflow-hidden"
+        className="w-full max-w-md rounded-3xl p-5 sm:p-6 shadow-2xl border transition-[background-color,border-color,color,box-shadow] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] relative overflow-hidden"
         style={{
-          background: currentMode === 'light' ? 'rgba(255, 255, 255, 0.98)' : 'rgba(15, 23, 42, 0.98)',
+          backgroundColor: currentMode === 'light' ? 'rgba(255, 255, 255, 0.98)' : 'rgba(15, 23, 42, 0.98)',
           borderColor: currentMode === 'light' ? 'rgba(217, 119, 6, 0.4)' : 'rgba(245, 158, 11, 0.45)',
           color: currentMode === 'light' ? '#0f172a' : '#f8fafc',
         }}
       >
         {/* Header */}
-        <div className="flex items-center justify-between pb-3 border-b mb-4" style={{ borderColor: currentMode === 'light' ? '#e2e8f0' : 'rgba(255,255,255,0.1)' }}>
+        <div className="flex items-center justify-between pb-3 border-b mb-4 transition-colors duration-[380ms]" style={{ borderColor: currentMode === 'light' ? '#e2e8f0' : 'rgba(255,255,255,0.1)' }}>
           <div className="flex items-center gap-2">
             <div className="p-2 rounded-xl bg-amber-500/20 text-amber-500 logo-3d-box">
               <Palette className="w-5 h-5 text-amber-400" />
@@ -73,29 +73,29 @@ export const ThemeSelectorModal: React.FC<ThemeSelectorProps> = ({
           <label className="text-xs font-bold uppercase tracking-wider block mb-2 opacity-80">
             मोड चुनें (Light / Dark Mode)
           </label>
-          <div className="grid grid-cols-2 gap-2.5 p-1 rounded-2xl bg-black/10 dark:bg-black/30 border border-slate-500/20">
+          <div className="grid grid-cols-2 gap-2.5 p-1 rounded-2xl bg-black/10 dark:bg-black/30 border border-slate-500/20 transition-colors duration-[380ms]">
             <button
               type="button"
               onClick={() => onModeChange('light')}
-              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl font-bold text-xs sm:text-sm transition cursor-pointer ${
+              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl font-bold text-xs sm:text-sm transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
                 currentMode === 'light'
                   ? 'btn-3d-amber text-slate-950 font-black shadow-md scale-[1.02]'
                   : 'hover:bg-black/5 dark:hover:bg-white/5 opacity-80'
               }`}
             >
-              <Sun className="w-4 h-4 text-amber-600" />
+              <Sun className={`w-4 h-4 text-amber-600 transition-transform duration-350 ${currentMode === 'light' ? 'rotate-0 scale-110' : '-rotate-45 scale-95'}`} />
               <span>☀️ लाइट मोड (दिन)</span>
             </button>
             <button
               type="button"
               onClick={() => onModeChange('dark')}
-              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl font-bold text-xs sm:text-sm transition cursor-pointer ${
+              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl font-bold text-xs sm:text-sm transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer ${
                 currentMode === 'dark'
                   ? 'btn-3d-gold text-slate-950 font-black shadow-md scale-[1.02]'
                   : 'hover:bg-black/5 dark:hover:bg-white/5 opacity-80'
               }`}
             >
-              <Moon className="w-4 h-4 text-amber-400" />
+              <Moon className={`w-4 h-4 text-amber-400 transition-transform duration-350 ${currentMode === 'dark' ? 'rotate-0 scale-110' : 'rotate-45 scale-95'}`} />
               <span>🌙 डार्क मोड (रात)</span>
             </button>
           </div>

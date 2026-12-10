@@ -13,11 +13,14 @@ import {
   getHelpTickets,
   fetchTicketsFromServer,
   updateUserProfile,
+  updateUserProfileAsync,
+  resolveUserAvatarUrl,
   checkUsernameAvailableAsync,
 } from '../services/userService';
 import { SmartFileUpload } from './SmartFileUpload';
 import { ProfileEditSection } from './ProfileEditSection';
 import { StudentReferralHub } from './StudentReferralHub';
+import { SuccessfulReferralsTab } from './SuccessfulReferralsTab';
 import { ReferralTreeVisualizer } from './ReferralTreeVisualizer';
 import { MarketingToolsSection } from './MarketingToolsSection';
 import { IDCardGenerator } from './IDCardGenerator';
@@ -68,6 +71,8 @@ import {
   Rocket,
   ArrowUpRight,
   Network,
+  Award,
+  LayoutGrid,
 } from 'lucide-react';
 
 const FALLBACK_AVATAR =
@@ -84,6 +89,8 @@ type FeaturePopupKey =
   | 'profile'
   | 'support';
 
+type DashboardTabKey = 'overview' | 'successful_referrals';
+
 interface UserDashboardProps {
   user: UserProfile;
   onUserUpdated: (updated: UserProfile) => void;
@@ -91,7 +98,7 @@ interface UserDashboardProps {
   onScrollToCard: () => void;
   onOpenSponsorAddMember?: (planId?: number) => void;
   onOpenPublicProfile?: (userOrHandle: UserProfile | string) => void;
-  initialDashboardTab?: FeaturePopupKey;
+  initialDashboardTab?: FeaturePopupKey | 'successful_referrals';
 }
 
 export const UserDashboard: React.FC<UserDashboardProps> = ({
@@ -102,15 +109,26 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   onOpenPublicProfile,
   initialDashboardTab,
 }) => {
+  const [activeDashboardTab, setActiveDashboardTab] = useState<DashboardTabKey>(() =>
+    initialDashboardTab === 'successful_referrals' ? 'successful_referrals' : 'overview'
+  );
+
   const [activeFeaturePopup, setActiveFeaturePopup] = useState<FeaturePopupKey | null>(() => {
-    if (initialDashboardTab && initialDashboardTab !== 'referral') {
+    if (
+      initialDashboardTab &&
+      initialDashboardTab !== 'referral' &&
+      initialDashboardTab !== 'successful_referrals'
+    ) {
       return initialDashboardTab;
     }
     return null;
   });
 
   useEffect(() => {
-    if (initialDashboardTab && initialDashboardTab !== 'referral') {
+    if (initialDashboardTab === 'successful_referrals') {
+      setActiveDashboardTab('successful_referrals');
+      setActiveFeaturePopup(null);
+    } else if (initialDashboardTab && initialDashboardTab !== 'referral') {
       setActiveFeaturePopup(initialDashboardTab);
     }
   }, [initialDashboardTab]);
@@ -127,10 +145,10 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   const [dashboardNotice, setDashboardNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Avatar display state with fallback
-  const [avatarImgSrc, setAvatarImgSrc] = useState<string>(user.photoUrl?.trim() || FALLBACK_AVATAR);
+  const [avatarImgSrc, setAvatarImgSrc] = useState<string>(() => resolveUserAvatarUrl(user, FALLBACK_AVATAR));
   useEffect(() => {
-    setAvatarImgSrc(user.photoUrl?.trim() || FALLBACK_AVATAR);
-  }, [user.photoUrl]);
+    setAvatarImgSrc(resolveUserAvatarUrl(user, FALLBACK_AVATAR));
+  }, [user.photoUrl, user.googleDrivePhotoLink]);
 
   // 3D Live Profile Frame State
   const [activeFrameId, setActiveFrameId] = useState<string>(() => {
@@ -174,10 +192,12 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   // Live Stats & Server Sync
   const [allUsersState, setAllUsersState] = useState<UserProfile[]>(() => getAllUsers());
   const [stats, setStats] = useState(() => getDownlineStats(user.userId));
+  const [isSyncingUsers, setIsSyncingUsers] = useState<boolean>(true);
 
   useEffect(() => {
     let mounted = true;
     const syncDownlinesAndSelf = async () => {
+      if (mounted) setIsSyncingUsers(true);
       try {
         const localUsers = getAllUsers();
         if (mounted) {
@@ -196,6 +216,9 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
           onUserUpdated(fullSelf);
         }
       } catch {}
+      finally {
+        if (mounted) setIsSyncingUsers(false);
+      }
     };
     syncDownlinesAndSelf();
     return () => {
@@ -391,16 +414,49 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   const handleAvatarFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 3 * 1024 * 1024) {
-      setPhotoError('कृपया 3MB से कम आकार की फोटो चुनें।');
+    if (file.size > 10 * 1024 * 1024) {
+      setPhotoError('कृपया 10MB से कम आकार की फोटो चुनें।');
       return;
     }
     setPhotoError('');
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setCustomPhotoUrl(reader.result);
-      }
+      const rawDataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!rawDataUrl) return;
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxDim = 900;
+          let { width, height } = img;
+          if (width > maxDim || height > maxDim) {
+            if (width >= height) {
+              height = Math.round((height * maxDim) / width);
+              width = maxDim;
+            } else {
+              width = Math.round((width * maxDim) / height);
+              height = maxDim;
+            }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.drawImage(img, 0, 0, width, height);
+            let quality = 0.8;
+            let compressed = canvas.toDataURL('image/jpeg', quality);
+            while (compressed.length > 750_000 && quality > 0.35) {
+              quality -= 0.1;
+              compressed = canvas.toDataURL('image/jpeg', quality);
+            }
+            setCustomPhotoUrl(compressed);
+            return;
+          }
+        } catch {}
+        setCustomPhotoUrl(rawDataUrl);
+      };
+      img.onerror = () => setCustomPhotoUrl(rawDataUrl);
+      img.src = rawDataUrl;
     };
     reader.onerror = () => setPhotoError('फोटो पढ़ने में त्रुटि आई, कृपया दूसरी फोटो चुनें।');
     reader.readAsDataURL(file);
@@ -411,12 +467,12 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     setIsSavingPhoto(true);
     setPhotoError('');
     try {
-      const updated = updateUserProfile({ ...user, photoUrl: photoUrlToSave });
+      const updated = await updateUserProfileAsync({ ...user, photoUrl: photoUrlToSave });
       onUserUpdated(updated);
-      setAvatarImgSrc(photoUrlToSave);
+      setAvatarImgSrc(resolveUserAvatarUrl(updated, photoUrlToSave));
       setCustomPhotoUrl('');
       setIsPhotoModalOpen(false);
-      showTempNotice('success', '✅ प्रोफाइल फोटो सफलतापूर्वक अपडेट हो गई!');
+      showTempNotice('success', '✅ प्रोफाइल फोटो सफलतापूर्वक सर्वर व क्लाउड पर अपडेट हो गई!');
     } catch (err: any) {
       setPhotoError(err?.message || 'फोटो सेव करते समय समस्या आई।');
     } finally {
@@ -1056,6 +1112,75 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       </div>
 
       {/* ========================================================================= */}
+      {/* DASHBOARD VIEW TABS: OVERVIEW vs DEDICATED SUCCESSFUL REFERRALS TAB      */}
+      {/* ========================================================================= */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-slate-900/90 border border-slate-800 p-2 rounded-2xl">
+        <div
+          role="tablist"
+          aria-label="User dashboard sections"
+          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar"
+        >
+          <button
+            type="button"
+            role="tab"
+            id="dashboard-tab-overview"
+            aria-selected={activeDashboardTab === 'overview'}
+            onClick={() => setActiveDashboardTab('overview')}
+            className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-black flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer transition ${
+              activeDashboardTab === 'overview'
+                ? 'bg-amber-400 text-slate-950 shadow-sm'
+                : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
+            }`}
+          >
+            <LayoutGrid className="w-4 h-4 shrink-0" />
+            <span>डैशबोर्ड ओवरव्यू</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            id="dashboard-tab-successful-referrals"
+            aria-selected={activeDashboardTab === 'successful_referrals'}
+            onClick={() => setActiveDashboardTab('successful_referrals')}
+            className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-black flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer transition ${
+              activeDashboardTab === 'successful_referrals'
+                ? 'bg-amber-400 text-slate-950 shadow-sm'
+                : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
+            }`}
+          >
+            <Award className="w-4 h-4 shrink-0" />
+            <span>सफल रेफरल (Successful Referrals)</span>
+            <span
+              className={`px-2 py-0.5 rounded-full text-[10px] font-mono tabular-nums font-black ${
+                activeDashboardTab === 'successful_referrals'
+                  ? 'bg-slate-950 text-amber-300'
+                  : 'bg-emerald-500/20 text-emerald-300'
+              }`}
+            >
+              {stats.approvedCount}
+            </span>
+          </button>
+        </div>
+
+        <span className="text-[11px] text-slate-400 px-2 hidden lg:inline font-mono tabular-nums">
+          सत्यापित: {stats.approvedCount} • कुल टीम: {stats.totalDownlinesCount}
+        </span>
+      </div>
+
+      {activeDashboardTab === 'successful_referrals' ? (
+        <div role="tabpanel" aria-labelledby="dashboard-tab-successful-referrals">
+          <SuccessfulReferralsTab
+            user={user}
+            allUsers={allUsersState}
+            isLoading={isSyncingUsers}
+            onOpenPublicProfile={onOpenPublicProfile}
+            onOpenSponsorAddMember={onOpenSponsorAddMember}
+            onCopyReferralLink={handleCopyLink}
+          />
+        </div>
+      ) : (
+        <div role="tabpanel" aria-labelledby="dashboard-tab-overview" className="space-y-6">
+      {/* ========================================================================= */}
       {/* 2. CLEAN 4 KPI SUMMARY CARDS                                              */}
       {/* ========================================================================= */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
@@ -1437,8 +1562,30 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
               </div>
             </button>
           )}
+
+          {/* 13. Dedicated Successful Referrals Tab Quick Link */}
+          <button
+            type="button"
+            onClick={() => setActiveDashboardTab('successful_referrals')}
+            className="group p-3.5 rounded-2xl bg-gradient-to-br from-emerald-500/20 via-slate-900 to-teal-950/50 hover:from-emerald-500/30 border-2 border-emerald-400/45 hover:border-emerald-300 text-left transition cursor-pointer shadow-lg flex flex-col justify-between gap-2"
+          >
+            <div className="flex items-center justify-between">
+              <span className="w-9 h-9 rounded-xl bg-emerald-400 text-slate-950 flex items-center justify-center shadow">
+                <Award className="w-4 h-4" />
+              </span>
+              <span className="text-[10px] font-black text-emerald-300 font-mono tabular-nums">
+                {stats.approvedCount} सफल
+              </span>
+            </div>
+            <div>
+              <div className="text-xs sm:text-sm font-black text-white">सफल रेफरल सूची</div>
+              <div className="text-[10.5px] text-emerald-200/90 mt-0.5">तारीख व प्लान लेवल सहित पूरा रिकॉर्ड</div>
+            </div>
+          </button>
         </div>
       </div>
+        </div>
+      )}
 
       {/* ========================================================================= */}
       {/* PORTAL 1: DEDICATED FEATURE POPUP DIALOG (CLEAN, NO NESTED GLITCH)        */}

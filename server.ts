@@ -878,6 +878,52 @@ function prepareUserForFirestore(user: any): any {
   }
 }
 
+const DEFAULT_AI_AVATAR_MARKER_SERVER = "photo-1534528741775-53994a69daeb";
+
+function isDefaultAiAvatarUrlServer(url?: any): boolean {
+  if (!url || typeof url !== "string") return true;
+  const trimmed = url.trim();
+  if (!trimmed) return true;
+  return trimmed.includes(DEFAULT_AI_AVATAR_MARKER_SERVER);
+}
+
+function convertGoogleDriveLinkToThumbnailServer(url?: any): string {
+  if (!url || typeof url !== "string") return "";
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.startsWith("data:")) return "";
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return "";
+    const host = parsed.hostname.toLowerCase();
+    const isDriveHost =
+      host === "drive.google.com" ||
+      host === "docs.google.com" ||
+      host.endsWith(".googleusercontent.com");
+    if (!isDriveHost) return "";
+    const pathMatch =
+      parsed.pathname.match(/\/file\/d\/([a-zA-Z0-9_-]{10,})/) ||
+      parsed.pathname.match(/\/d\/([a-zA-Z0-9_-]{10,})/);
+    const paramId = parsed.searchParams.get("id");
+    const candidate = pathMatch?.[1] || paramId || "";
+    return /^[a-zA-Z0-9_-]{10,}$/.test(candidate)
+      ? `https://drive.google.com/thumbnail?id=${candidate}&sz=w600`
+      : "";
+  } catch {
+    return "";
+  }
+}
+
+function resolvePreferredPhotoServer(photoUrl?: any, googleDrivePhotoLink?: any): string {
+  const rawPhoto = typeof photoUrl === "string" ? photoUrl.trim() : "";
+  if (rawPhoto && !isDefaultAiAvatarUrlServer(rawPhoto)) {
+    const driveConverted = convertGoogleDriveLinkToThumbnailServer(rawPhoto);
+    return driveConverted || rawPhoto;
+  }
+  const driveFromField = convertGoogleDriveLinkToThumbnailServer(googleDrivePhotoLink);
+  if (driveFromField) return driveFromField;
+  return rawPhoto;
+}
+
 async function syncUserMediaToFirestore(fsDb: Firestore, cleanId: string, user: any): Promise<void> {
   try {
     const photoUrl = typeof user?.photoUrl === "string" && user.photoUrl.startsWith("data:") ? user.photoUrl : "";
@@ -927,7 +973,7 @@ async function syncUserMediaToFirestore(fsDb: Firestore, cleanId: string, user: 
 async function hydrateUserMediaFromFirestore(fsDb: Firestore, user: any): Promise<any> {
   if (!user || !user.userId) return user;
   const cleanId = String(user.userId).trim().toUpperCase();
-  const needsPhoto = !user.photoUrl;
+  const needsPhoto = isDefaultAiAvatarUrlServer(user.photoUrl);
   const needsReceipt = !user.paymentScreenshotUrl;
   if (!user.hasServerMedia && !needsPhoto && !needsReceipt) return user;
   try {
@@ -938,7 +984,9 @@ async function hydrateUserMediaFromFirestore(fsDb: Firestore, user: any): Promis
     let next = { ...user };
     if (mediaSnap && mediaSnap.exists()) {
       const md: any = mediaSnap.data();
-      if (md?.photoUrl && !next.photoUrl) next.photoUrl = md.photoUrl;
+      if (md?.photoUrl && (!next.photoUrl || isDefaultAiAvatarUrlServer(next.photoUrl) || !isDefaultAiAvatarUrlServer(md.photoUrl))) {
+        next.photoUrl = md.photoUrl;
+      }
       if (md?.paymentScreenshotUrl && !next.paymentScreenshotUrl) {
         next.paymentScreenshotUrl = md.paymentScreenshotUrl;
       }
@@ -1272,11 +1320,20 @@ function mergeUsersNonDestructive(...lists: any[][]): any[] {
         ? "approved"
         : cleanInputUser.paymentStatus || existing.paymentStatus || "pending";
 
-      // Preserve media URLs & credentials across partial payloads
-      merged.photoUrl =
-        cleanInputUser.photoUrl && String(cleanInputUser.photoUrl).trim()
-          ? cleanInputUser.photoUrl
-          : existing.photoUrl;
+      // Preserve media URLs & credentials across partial payloads (never overwrite real photo with default AI image)
+      const inPhoto = typeof cleanInputUser.photoUrl === "string" ? cleanInputUser.photoUrl.trim() : "";
+      const exPhoto = typeof existing.photoUrl === "string" ? existing.photoUrl.trim() : "";
+      const inIsReal = Boolean(inPhoto && !isDefaultAiAvatarUrlServer(inPhoto));
+      const exIsReal = Boolean(exPhoto && !isDefaultAiAvatarUrlServer(exPhoto));
+      merged.photoUrl = inIsReal
+        ? inPhoto
+        : exIsReal
+          ? exPhoto
+          : (inPhoto || exPhoto || "");
+      merged.googleDrivePhotoLink =
+        (cleanInputUser.googleDrivePhotoLink && String(cleanInputUser.googleDrivePhotoLink).trim()) ||
+        (existing.googleDrivePhotoLink && String(existing.googleDrivePhotoLink).trim()) ||
+        undefined;
       merged.paymentScreenshotUrl =
         cleanInputUser.paymentScreenshotUrl && String(cleanInputUser.paymentScreenshotUrl).trim()
           ? cleanInputUser.paymentScreenshotUrl
@@ -3274,17 +3331,19 @@ async function startServer() {
       if (!matched) {
         return res.status(404).json({ success: false, error: "User not found" });
       }
-      if ((!matched.photoUrl || !matched.paymentScreenshotUrl) && Date.now() >= firestoreQuotaBlockedUntil) {
+      if ((isDefaultAiAvatarUrlServer(matched.photoUrl) || !matched.paymentScreenshotUrl) && Date.now() >= firestoreQuotaBlockedUntil) {
         const fsDb = getServerFirestore();
         if (fsDb) {
           matched = await hydrateUserMediaFromFirestore(fsDb, matched);
         }
       }
+      const resolvedMediaPhoto = resolvePreferredPhotoServer(matched.photoUrl, matched.googleDrivePhotoLink);
       const canViewReceipt = isSelfOrAdminAuthorized(req, matched.userId, matched);
       return sendJsonCompressed(req, res, {
         success: true,
         userId: matched.userId,
-        photoUrl: matched.photoUrl || "",
+        photoUrl: resolvedMediaPhoto || "",
+        googleDrivePhotoLink: matched.googleDrivePhotoLink || undefined,
         paymentScreenshotUrl: canViewReceipt
           ? matched.paymentScreenshotUrl || matched.registrationFormData?.paymentScreenshotUrl || ""
           : "",
@@ -3342,13 +3401,18 @@ async function startServer() {
         isSelfOrAdminAuthorized(req, matched.userId, matched);
 
       if (
-        (!matched.photoUrl || (isSelfAuthorized && !matched.paymentScreenshotUrl)) &&
+        (isDefaultAiAvatarUrlServer(matched.photoUrl) || (isSelfAuthorized && !matched.paymentScreenshotUrl)) &&
         Date.now() >= firestoreQuotaBlockedUntil
       ) {
         const fsDb = getServerFirestore();
         if (fsDb) {
           matched = await hydrateUserMediaFromFirestore(fsDb, matched);
         }
+      }
+
+      const preferredProfilePhoto = resolvePreferredPhotoServer(matched.photoUrl, matched.googleDrivePhotoLink);
+      if (preferredProfilePhoto && preferredProfilePhoto !== matched.photoUrl) {
+        matched = { ...matched, photoUrl: preferredProfilePhoto };
       }
 
       const allWithdrawals = loadJsonArray(WITHDRAWALS_FILE).filter(
@@ -3874,14 +3938,19 @@ async function startServer() {
 
       // Master Root Sponsor: IOIS999VK01 or vikas01/vikaskumar
       if (!matched && (cleanSponsor === "IOIS999VK01" || cleanLower === "vikaskumar" || cleanLower === "vikas01")) {
-        const rootOnDisk = users.find((u) => u && String(u.userId || "").toUpperCase() === "IOIS999VK01");
-        return res.json({
-          isValid: true,
-          sponsorId: "IOIS999VK01",
-          sponsorUsername: rootOnDisk?.username || "vikaskumar",
-          sponsorName: rootOnDisk?.fullName || "Vikas Kumar (Master Founder & Root Sponsor)",
-          photoUrl: rootOnDisk?.photoUrl || "",
-        });
+        matched = (await fetchSingleUserFromFirestore("IOIS999VK01")) || undefined;
+        if (!matched) {
+          const rootOnDisk = users.find((u) => u && String(u.userId || "").toUpperCase() === "IOIS999VK01");
+          return res.json({
+            isValid: true,
+            sponsorId: "IOIS999VK01",
+            sponsorUsername: rootOnDisk?.username || "vikaskumar",
+            sponsorName: rootOnDisk?.fullName || "Vikas Kumar (Master Founder & Root Sponsor)",
+            photoUrl: resolvePreferredPhotoServer(rootOnDisk?.photoUrl, rootOnDisk?.googleDrivePhotoLink) || "",
+            googleDrivePhotoLink: rootOnDisk?.googleDrivePhotoLink || undefined,
+            profileFrameId: rootOnDisk?.profileFrameId || undefined,
+          });
+        }
       }
 
       // Legacy Partner Sponsor: SWACCDK01
@@ -3902,18 +3971,21 @@ async function startServer() {
       }
 
       if (matched) {
-        if (!matched.photoUrl && Date.now() >= firestoreQuotaBlockedUntil) {
+        if (isDefaultAiAvatarUrlServer(matched.photoUrl) && Date.now() >= firestoreQuotaBlockedUntil) {
           const fsDb = getServerFirestore();
           if (fsDb) {
             matched = await hydrateUserMediaFromFirestore(fsDb, matched);
           }
         }
+        const resolvedSponsorPhoto = resolvePreferredPhotoServer(matched.photoUrl, matched.googleDrivePhotoLink);
         return res.json({
           isValid: true,
           sponsorId: matched.userId,
           sponsorUsername: matched.username || undefined,
           sponsorName: matched.fullName || "सत्यापित सदस्य",
-          photoUrl: matched.photoUrl || "",
+          photoUrl: resolvedSponsorPhoto || "",
+          googleDrivePhotoLink: matched.googleDrivePhotoLink || undefined,
+          profileFrameId: matched.profileFrameId || undefined,
         });
       }
 
@@ -4187,7 +4259,9 @@ async function startServer() {
         passwordVaultEnc,
         activeSessionToken: sessionToken,
         lastLoginAt: new Date().toISOString(),
-        photoUrl,
+        photoUrl:
+          resolvePreferredPhotoServer(photoUrl, googleDrivePhotoLink) ||
+          "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=300&auto=format&fit=crop&q=80",
         googleDrivePhotoLink: googleDrivePhotoLink ? googleDrivePhotoLink.trim() : undefined,
         paymentScreenshotUrl: paymentScreenshotUrl || undefined,
         googleDrivePaymentLink: googleDrivePaymentLink ? googleDrivePaymentLink.trim() : undefined,
@@ -4470,7 +4544,9 @@ async function startServer() {
         role: role ? String(role).trim() : "Verified Elite Member",
         password: await hashPasswordAsync(String(password).trim()),
         passwordVaultEnc: encryptPasswordForVault(String(password).trim()),
-        photoUrl: photoUrl || "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=300&auto=format&fit=crop&q=80",
+        photoUrl:
+          resolvePreferredPhotoServer(photoUrl, googleDrivePhotoLink) ||
+          "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=300&auto=format&fit=crop&q=80",
         googleDrivePhotoLink: googleDrivePhotoLink ? String(googleDrivePhotoLink).trim() : undefined,
         paymentScreenshotUrl: paymentScreenshotUrl || undefined,
         googleDrivePaymentLink: googleDrivePaymentLink ? String(googleDrivePaymentLink).trim() : undefined,
@@ -5424,7 +5500,8 @@ async function startServer() {
       userId: u.userId,
       username: u.username || u.userId.toLowerCase(),
       fullName: u.fullName,
-      photoUrl: u.photoUrl,
+      photoUrl: resolvePreferredPhotoServer(u.photoUrl, u.googleDrivePhotoLink) || u.photoUrl,
+      googleDrivePhotoLink: u.googleDrivePhotoLink || undefined,
       coverUrl: u.coverUrl || undefined,
       bio: u.bio || "",
       role: u.role,

@@ -78,6 +78,7 @@ import {
   extractReferralFromUrl,
   subscribeToSessionValidity,
   isAdminLoggedIn,
+  resolveUserAvatarUrl,
   OFFICIAL_ROOT_SPONSOR_ID,
   OFFICIAL_ROOT_SPONSOR_USER
 } from './services/userService';
@@ -566,7 +567,18 @@ export default function App() {
       {sponsorUser && sponsorReferralId && !currentUser && (
         <div className="bg-gradient-to-r from-amber-950 via-slate-950 to-amber-950 border-y border-amber-500/40 py-2.5 px-3 text-xs text-white shadow-lg relative z-30 backdrop-blur-md">
           <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2.5 text-center sm:text-left">
-            <div className="flex items-center gap-2 flex-wrap justify-center sm:justify-start">
+            <div className="flex items-center gap-2.5 flex-wrap justify-center sm:justify-start">
+              <img
+                src={resolveUserAvatarUrl(sponsorUser, OFFICIAL_ROOT_SPONSOR_USER.photoUrl)}
+                alt={sponsorUser.fullName}
+                referrerPolicy="no-referrer"
+                onError={(e) => {
+                  if (e.currentTarget.src !== OFFICIAL_ROOT_SPONSOR_USER.photoUrl) {
+                    e.currentTarget.src = OFFICIAL_ROOT_SPONSOR_USER.photoUrl;
+                  }
+                }}
+                className="w-8 h-8 rounded-full object-cover object-top border-2 border-amber-400 shadow-sm shrink-0 bg-slate-900"
+              />
               <span className="bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 font-black text-[10px] px-2.5 py-0.5 rounded-full uppercase tracking-wider shadow-sm">
                 🤝 सत्यापित स्पॉन्सर आमंत्रण
               </span>
@@ -620,10 +632,13 @@ export default function App() {
                     >
                       <div className="relative z-10 w-12 h-12 rounded-full overflow-hidden border border-slate-900 bg-slate-900">
                         <img
-                          src={currentUser.photoUrl || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=300&auto=format&fit=crop&q=80'}
+                          src={resolveUserAvatarUrl(currentUser, OFFICIAL_ROOT_SPONSOR_USER.photoUrl)}
                           alt={currentUser.fullName}
+                          referrerPolicy="no-referrer"
                           onError={(e) => {
-                            e.currentTarget.src = 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=300&auto=format&fit=crop&q=80';
+                            if (e.currentTarget.src !== OFFICIAL_ROOT_SPONSOR_USER.photoUrl) {
+                              e.currentTarget.src = OFFICIAL_ROOT_SPONSOR_USER.photoUrl;
+                            }
                           }}
                           className="w-full h-full object-cover object-top"
                         />

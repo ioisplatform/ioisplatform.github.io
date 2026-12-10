@@ -92,9 +92,26 @@ export const getSavedThemePreset = (): ThemePreset => {
   return 'royal-gold';
 };
 
+let themeTransitionTimer: ReturnType<typeof setTimeout> | null = null;
+
 export const applyThemeToDocument = (mode: ThemeMode, preset: ThemePreset) => {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
+
+  const prevMode = root.getAttribute('data-mode');
+  const prevPreset = root.getAttribute('data-theme');
+  const hasExistingTheme = prevMode === 'dark' || prevMode === 'light';
+  const isThemeChange = hasExistingTheme && (prevMode !== mode || prevPreset !== preset);
+
+  if (isThemeChange) {
+    if (themeTransitionTimer) {
+      clearTimeout(themeTransitionTimer);
+      themeTransitionTimer = null;
+    }
+    root.classList.add('theme-transitioning');
+    // Ensure transition rules are computed before flipping theme classes/attributes
+    void root.offsetHeight;
+  }
 
   // 1. Remove previous classes
   root.classList.remove('dark', 'light');
@@ -105,6 +122,13 @@ export const applyThemeToDocument = (mode: ThemeMode, preset: ThemePreset) => {
   root.classList.add(`theme-${preset}`);
   root.setAttribute('data-theme', preset);
   root.setAttribute('data-mode', mode);
+
+  if (isThemeChange) {
+    themeTransitionTimer = setTimeout(() => {
+      root.classList.remove('theme-transitioning');
+      themeTransitionTimer = null;
+    }, 460);
+  }
 
   // 3. Save to localStorage
   try {
@@ -127,7 +151,7 @@ export const applyThemeToDocument = (mode: ThemeMode, preset: ThemePreset) => {
     }
   }
 
-// 5. Dispatch custom event for reactive listeners
+  // 5. Dispatch custom event for reactive listeners
   try {
     window.dispatchEvent(new CustomEvent('iois-theme-changed', { detail: { mode, preset } }));
   } catch (e) {}

@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
   html, body, #root {
@@ -246,7 +247,29 @@
     background-color: var(--bg-main);
     color: var(--text-primary);
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    transition: background-color 0.3s ease, color 0.3s ease;
+    transition: background-color 380ms cubic-bezier(0.22, 1, 0.36, 1), color 340ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+/* ========================================================
+   SMOOTH THEME TRANSITION ENGINE (DARK <-> LIGHT & PRESETS)
+   ======================================================== */
+@media (prefers-reduced-motion: no-preference) {
+  html.theme-transitioning,
+  html.theme-transitioning body,
+  html.theme-transitioning #root,
+  html.theme-transitioning #root *:not(.animate-marquee):not(.ticker-continuous-track):not([class*="frame-"]):not([class*="frame-"] *):not(.animate-spin):not(.animate-pulse):not(.animate-bounce),
+  html.theme-transitioning [role="dialog"],
+  html.theme-transitioning [role="dialog"] *:not([class*="frame-"]):not([class*="frame-"] *):not(.animate-spin):not(.animate-pulse):not(.animate-bounce) {
+    transition-property: background-color, border-color, color, fill, stroke, box-shadow, text-decoration-color !important;
+    transition-duration: 380ms !important;
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1) !important;
+  }
+
+  html.theme-transitioning [class*="frame-"],
+  html.theme-transitioning [class*="frame-"]::before,
+  html.theme-transitioning [class*="frame-"]::after {
+    transition: background-color 380ms cubic-bezier(0.22, 1, 0.36, 1) !important;
   }
 }
 
@@ -256,14 +279,14 @@
 html.light .glass-card,
 html.light .glass-card-premium,
 html.light .glass-card-gold {
-  background: var(--card-bg) !important;
+  background-color: var(--card-bg) !important;
   color: #0f172a !important;
   border-color: var(--border-color) !important;
   box-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.07) !important;
 }
 
 html.light header#main-header {
-  background: rgba(255, 255, 255, 0.96) !important;
+  background-color: rgba(255, 255, 255, 0.96) !important;
   border-bottom-color: var(--border-color) !important;
   box-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.06) !important;
 }
@@ -276,6 +299,7 @@ header#main-header {
   flex-shrink: 0 !important;
   width: 100% !important;
   z-index: 30;
+  transition: background-color 380ms cubic-bezier(0.22, 1, 0.36, 1), border-color 380ms cubic-bezier(0.22, 1, 0.36, 1), color 340ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 380ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 aside#locked-footer-dock {
@@ -283,6 +307,7 @@ aside#locked-footer-dock {
   flex-shrink: 0 !important;
   width: 100% !important;
   z-index: 30;
+  transition: background-color 380ms cubic-bezier(0.22, 1, 0.36, 1), border-color 380ms cubic-bezier(0.22, 1, 0.36, 1), color 340ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 380ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* Selectively adjust text colors on general surfaces, but protect buttons and badges */
@@ -1764,9 +1789,26 @@ html.light .tiranga-text {
   position: absolute;
   inset: -2px;
   border-radius: 9999px;
-  background: #020617;
+  background: var(--card-bg, #090d16);
   z-index: 2;
   pointer-events: none;
+}
+/* Tight studio bezel for hero portrait, profile editor & frame cards (zero dead black gap) */
+:where([class^="frame-"].frame-bezel-tight)::after {
+  inset: -1px;
+  background: var(--card-bg, #090d16);
+}
+:where([class^="frame-"].frame-bezel-tight.frame-dim-3d)::before {
+  inset: -4.5px;
+}
+:where([class^="frame-"].frame-bezel-tight.frame-dim-4d)::before {
+  inset: -5.5px;
+}
+:where([class^="frame-"].frame-bezel-tight.frame-dim-8d)::before {
+  inset: -6.5px;
+}
+:where([class^="frame-"].frame-bezel-tight.frame-dim-16d)::before {
+  inset: -7.5px;
 }
 .frame-festive-govardhan-annakoot::before { background: conic-gradient(from 0deg, #16a34a, #84cc16, #facc15, #15803d, #16a34a); }
 .frame-festive-bhaidooj-raksha::before { background: conic-gradient(from 0deg, #ec4899, #fbbf24, #f43f5e, #fb923c, #ec4899); }
@@ -1911,12 +1953,16 @@ html.light .tiranga-text {
 }
 
 /* Non-Circle Geometric Shapes: Keep Contour Upright While Neon Colors Flow Smoothly */
+[class*="frame-"]:not(.frame-shape-circle) {
+  border-radius: 0 !important;
+}
 [class*="frame-"]:not(.frame-shape-circle)::before {
   transform: none !important;
   animation: ioisShapeNeonShimmer 2.8s linear infinite !important;
 }
 
 /* 1. Round Circle Enhanced Halo Glow */
+.frame-shape-circle,
 .frame-shape-circle::before,
 .frame-shape-circle::after,
 .frame-shape-circle > div:first-child,
@@ -2284,14 +2330,16 @@ html, body, #root {
 }
 
 .glass-card {
-  background: rgba(15, 23, 42, 0.88);
+  background-color: rgba(15, 23, 42, 0.88);
   border: 1px solid rgba(148, 163, 184, 0.2);
   box-shadow: 0 12px 35px -10px rgba(0, 0, 0, 0.55);
+  transition: background-color 380ms cubic-bezier(0.22, 1, 0.36, 1), border-color 380ms cubic-bezier(0.22, 1, 0.36, 1), color 340ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 380ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .glass-card-gold {
-  background: rgba(9, 13, 24, 0.92);
+  background-color: rgba(9, 13, 24, 0.92);
   border: 1.5px solid rgba(245, 158, 11, 0.35);
   box-shadow: 0 18px 45px -12px rgba(0, 0, 0, 0.65);
+  transition: background-color 380ms cubic-bezier(0.22, 1, 0.36, 1), border-color 380ms cubic-bezier(0.22, 1, 0.36, 1), color 340ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 380ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .custom-scrollbar::-webkit-scrollbar {

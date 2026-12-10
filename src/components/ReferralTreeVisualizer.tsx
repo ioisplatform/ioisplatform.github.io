@@ -1,7 +1,7 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { UserProfile, Plan } from '../types';
 import { PLANS } from '../data/plansData';
-import { maskMobile } from '../services/userService';
+import { maskMobile, resolveUserAvatarUrl } from '../services/userService';
 import {
   Network,
   Users,
@@ -446,11 +446,13 @@ export const ReferralTreeVisualizer: React.FC<ReferralTreeVisualizerProps> = ({
               }`}
             >
               <img
-                src={node.user.photoUrl?.trim() || FALLBACK_AVATAR}
+                src={resolveUserAvatarUrl(node.user, FALLBACK_AVATAR)}
                 alt={node.user.fullName}
                 referrerPolicy="no-referrer"
                 onError={(e) => {
-                  e.currentTarget.src = FALLBACK_AVATAR;
+                  if (e.currentTarget.src !== FALLBACK_AVATAR) {
+                    e.currentTarget.src = FALLBACK_AVATAR;
+                  }
                 }}
                 className="w-full h-full object-cover object-top"
               />
@@ -582,11 +584,13 @@ export const ReferralTreeVisualizer: React.FC<ReferralTreeVisualizerProps> = ({
 
           <div className="w-9 h-9 rounded-full overflow-hidden border border-slate-700 shrink-0 bg-slate-950">
             <img
-              src={node.user.photoUrl?.trim() || FALLBACK_AVATAR}
+              src={resolveUserAvatarUrl(node.user, FALLBACK_AVATAR)}
               alt={node.user.fullName}
               referrerPolicy="no-referrer"
               onError={(e) => {
-                e.currentTarget.src = FALLBACK_AVATAR;
+                if (e.currentTarget.src !== FALLBACK_AVATAR) {
+                  e.currentTarget.src = FALLBACK_AVATAR;
+                }
               }}
               className="w-full h-full object-cover object-top"
             />
@@ -648,11 +652,13 @@ export const ReferralTreeVisualizer: React.FC<ReferralTreeVisualizerProps> = ({
             className={`w-14 h-14 rounded-2xl overflow-hidden border-2 shrink-0 bg-slate-950 ${statusMeta.ringClass}`}
           >
             <img
-              src={u.photoUrl?.trim() || FALLBACK_AVATAR}
+              src={resolveUserAvatarUrl(u, FALLBACK_AVATAR)}
               alt={u.fullName}
               referrerPolicy="no-referrer"
               onError={(e) => {
-                e.currentTarget.src = FALLBACK_AVATAR;
+                if (e.currentTarget.src !== FALLBACK_AVATAR) {
+                  e.currentTarget.src = FALLBACK_AVATAR;
+                }
               }}
               className="w-full h-full object-cover object-top"
             />

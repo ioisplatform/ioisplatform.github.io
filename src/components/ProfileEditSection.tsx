@@ -5,6 +5,7 @@ import {
   updateUserProfile,
   updateUserProfileAsync,
   checkUsernameAvailableAsync,
+  resolveUserAvatarUrl,
   sanitizeUpiId,
 } from '../services/userService';
 import { SmartFileUpload } from './SmartFileUpload';
@@ -29,14 +30,16 @@ import {
   ArrowRight,
   RefreshCw,
   X,
-  Send
+  Send,
+  Layers
 } from 'lucide-react';
-import { getProfileFrameById } from '../data/profileFramesData';
+import { PROFILE_FRAMES, getProfileFrameById, SHAPE_LABELS } from '../data/profileFramesData';
 
 interface ProfileEditSectionProps {
   user: UserProfile;
   onUserUpdated: (updated: UserProfile) => void;
   isInitiallyEditing?: boolean;
+  onOpenFrameStudio?: () => void;
 }
 
 // 6 High-Quality Professional Preset Avatars
@@ -82,6 +85,7 @@ export const ProfileEditSection: React.FC<ProfileEditSectionProps> = ({
   user,
   onUserUpdated,
   isInitiallyEditing = false,
+  onOpenFrameStudio,
 }) => {
   const [isEditing, setIsEditing] = useState<boolean>(isInitiallyEditing);
   
@@ -103,6 +107,15 @@ export const ProfileEditSection: React.FC<ProfileEditSectionProps> = ({
   const [password, setPassword] = useState<string>('');
   const [photoUrl, setPhotoUrl] = useState<string>(user.photoUrl || '');
   const [googleDrivePhotoLink, setGoogleDrivePhotoLink] = useState<string>(user.googleDrivePhotoLink || '');
+  const [selectedFrameId, setSelectedFrameId] = useState<string>(() => {
+    try {
+      return localStorage.getItem(`iois_user_frame_${user.userId}`) || user.profileFrameId || 'iois-spinning-orbit-rainbow';
+    } catch {
+      return user.profileFrameId || 'iois-spinning-orbit-rainbow';
+    }
+  });
+  const [showInlineFramePicker, setShowInlineFramePicker] = useState<boolean>(false);
+  const [inlineFrameFilter, setInlineFrameFilter] = useState<'all' | '16d' | '8d' | '4d' | 'shapes' | 'plan'>('all');
 
   // Privacy & Visibility Settings (Default: All personal details masked, unique ID always visible)
   const [privacySettings, setPrivacySettings] = useState<UserPrivacySettings>(() => {
@@ -143,7 +156,21 @@ export const ProfileEditSection: React.FC<ProfileEditSectionProps> = ({
     setGoogleDrivePaymentLink(user.googleDrivePaymentLink || '');
     setPaymentUtr(user.paymentUtr || '');
     setPrivacySettings(user.privacySettings || DEFAULT_PRIVACY_SETTINGS);
+    if (user.profileFrameId) {
+      setSelectedFrameId(user.profileFrameId);
+    }
   }, [user]);
+
+  useEffect(() => {
+    const syncFrameFromGlobal = () => {
+      try {
+        const stored = localStorage.getItem(`iois_user_frame_${user.userId}`);
+        if (stored) setSelectedFrameId(stored);
+      } catch {}
+    };
+    window.addEventListener('iois_user_frame_updated', syncFrameFromGlobal);
+    return () => window.removeEventListener('iois_user_frame_updated', syncFrameFromGlobal);
+  }, [user.userId]);
 
   useEffect(() => {
     if (!isEditing) return;
@@ -200,12 +227,33 @@ export const ProfileEditSection: React.FC<ProfileEditSectionProps> = ({
     setPassword('');
     setPhotoUrl(user.photoUrl || '');
     setGoogleDrivePhotoLink(user.googleDrivePhotoLink || '');
+    try {
+      setSelectedFrameId(localStorage.getItem(`iois_user_frame_${user.userId}`) || user.profileFrameId || 'iois-spinning-orbit-rainbow');
+    } catch {
+      setSelectedFrameId(user.profileFrameId || 'iois-spinning-orbit-rainbow');
+    }
     setPaymentScreenshotUrl(user.paymentScreenshotUrl || '');
     setGoogleDrivePaymentLink(user.googleDrivePaymentLink || '');
     setPaymentUtr(user.paymentUtr || '');
     setPrivacySettings(user.privacySettings || DEFAULT_PRIVACY_SETTINGS);
     setErrorMsg('');
     setIsEditing(false);
+  };
+
+  const handleInstantFrameApply = async (frameId: string) => {
+    setSelectedFrameId(frameId);
+    setErrorMsg('');
+    try {
+      localStorage.setItem(`iois_user_frame_${user.userId}`, frameId);
+      window.dispatchEvent(new Event('iois_user_frame_updated'));
+      const saved = await updateUserProfileAsync({ ...user, profileFrameId: frameId });
+      onUserUpdated(saved);
+      const chosen = getProfileFrameById(frameId);
+      setSaveSuccessMsg(`✅ फ्रेम "${chosen.nameHi}" (${chosen.dimension}) प्रोफाइल और डिजिटल ID पर तुरंत लागू हो गया!`);
+      setTimeout(() => setSaveSuccessMsg(''), 3500);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'फ्रेम अपडेट करने में समस्या आई।');
+    }
   };
 
   const handleTogglePrivacy = (key: keyof UserPrivacySettings) => {
@@ -300,7 +348,11 @@ export const ProfileEditSection: React.FC<ProfileEditSectionProps> = ({
         selectedPlanId,
         role: role.trim() || 'Verified Elite Member',
         ...(trimmedNewPassword ? { password: trimmedNewPassword } : {}),
-        photoUrl: photoUrl || user.photoUrl,
+        photoUrl: resolveUserAvatarUrl(
+          { photoUrl: photoUrl || user.photoUrl, googleDrivePhotoLink: googleDrivePhotoLink.trim() || undefined },
+          PRESET_AVATARS[0].url
+        ),
+        profileFrameId: selectedFrameId,
         googleDrivePhotoLink: googleDrivePhotoLink.trim() || undefined,
         paymentScreenshotUrl: paymentScreenshotUrl || user.paymentScreenshotUrl,
         googleDrivePaymentLink: googleDrivePaymentLink.trim() || user.googleDrivePaymentLink,
@@ -309,11 +361,15 @@ export const ProfileEditSection: React.FC<ProfileEditSectionProps> = ({
       };
 
       const saved = await updateUserProfileAsync(updated);
+      try {
+        localStorage.setItem(`iois_user_frame_${user.userId}`, selectedFrameId);
+        window.dispatchEvent(new Event('iois_user_frame_updated'));
+      } catch {}
       setPassword('');
       setUsername(saved.username || cleanUsername || '');
       onUserUpdated(saved);
       setIsEditing(false);
-      setSaveSuccessMsg('आपकी प्रोफाइल व संपूर्ण विवरण बिना किसी त्रुटि के सफलतापूर्वक सुरक्षित कर दिया गया है!');
+      setSaveSuccessMsg('आपकी प्रोफाइल व संपूर्ण विवरण (फ्रेम सहित) सफलतापूर्वक सुरक्षित कर दिया गया है!');
       setTimeout(() => setSaveSuccessMsg(''), 5000);
     } catch (err: any) {
       setErrorMsg(err.message || 'प्रोफाइल अपडेट करते समय समस्या आई। कृपया पुनः प्रयास करें।');
@@ -418,47 +474,87 @@ export const ProfileEditSection: React.FC<ProfileEditSectionProps> = ({
           </div>
         </div>
 
-        {/* SECTION 2: PHOTO & AVATAR EDITING */}
-        <div className="p-4 bg-slate-950 rounded-2xl border border-slate-800 space-y-3">
-          <div className="flex items-center justify-between">
+        {/* SECTION 2: PHOTO, AVATAR & 3D/4D/8D/16D FRAME EDITING */}
+        <div className="p-4 bg-slate-950 rounded-2xl border border-slate-800 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="text-slate-200 font-black flex items-center gap-1.5">
               <ImageIcon className="w-3.5 h-3.5 text-amber-400" />
-              <span>प्रोफाइल फोटो (Profile Photo & Avatars)</span>
+              <span>प्रोफाइल फोटो व 3D/4D/8D/16D फ्रेम स्टूडियो</span>
             </label>
-            <span className="text-[10px] text-slate-400">
-              {isEditing ? 'नया फोटो चुनें या 1-क्लिक अवतार सेट करें' : 'सक्रिय फोटो'}
-            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowInlineFramePicker((prev) => !prev)}
+                className={`px-3 py-1.5 rounded-xl text-[11px] font-black border transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                  showInlineFramePicker
+                    ? 'bg-amber-400 text-slate-950 border-amber-300 shadow'
+                    : 'bg-slate-900 hover:bg-slate-800 text-amber-300 border-amber-500/40'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>{showInlineFramePicker ? 'फ्रेम पैनल बंद करें' : 'फ्रेम बदलें (Change Frame)'}</span>
+              </button>
+              {onOpenFrameStudio && (
+                <button
+                  type="button"
+                  onClick={onOpenFrameStudio}
+                  className="px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/40 text-cyan-300 text-[11px] font-black flex items-center gap-1 cursor-pointer transition whitespace-nowrap shrink-0"
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>फुल स्टूडियो ({PROFILE_FRAMES.length})</span>
+                </button>
+              )}
+            </div>
           </div>
 
-          <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
-            {/* Current Photo Preview with 3D/4D/8D/16D Live Frame */}
+          <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4">
+            {/* Current Photo Preview with Snug 3D/4D/8D/16D Live Frame */}
             {(() => {
-              const activeFrameId = (typeof window !== 'undefined' && localStorage.getItem(`iois_user_frame_${user.userId}`)) || user.profileFrameId || 'iois-spinning-orbit-rainbow';
-              const frameDef = getProfileFrameById(activeFrameId);
+              const frameDef = getProfileFrameById(selectedFrameId);
+              const shapeInfo = SHAPE_LABELS[frameDef.shape];
+              const isCircle = frameDef.shape === 'circle';
+              const previewSrc = resolveUserAvatarUrl(
+                { photoUrl: photoUrl || user.photoUrl, googleDrivePhotoLink: googleDrivePhotoLink || user.googleDrivePhotoLink },
+                PRESET_AVATARS[0].url
+              );
               return (
-                <div className="relative shrink-0 flex items-center justify-center p-2">
-                  <div className={`relative p-2 rounded-full flex items-center justify-center transition-all duration-300 ${frameDef.cssClass || 'frame-iois-spinning-orbit-rainbow'}`}>
-                    <div className="w-18 h-18 sm:w-20 sm:h-20 rounded-full overflow-hidden border-2 border-slate-950 bg-slate-900 shadow-xl relative z-10">
-                      <img 
-                        src={(photoUrl || user.photoUrl)?.trim() || PRESET_AVATARS[0].url} 
-                        alt={fullName} 
-                        className="w-full h-full object-cover object-top" 
+                <div className="flex flex-col items-center gap-2 shrink-0">
+                  <div
+                    onClick={() => setShowInlineFramePicker((prev) => !prev)}
+                    className={`relative p-[3px] flex items-center justify-center cursor-pointer transition-transform duration-200 hover:scale-105 frame-bezel-tight ${
+                      isCircle ? 'rounded-full' : ''
+                    } ${frameDef.cssClass || 'frame-iois-spinning-orbit-rainbow'}`}
+                    title={`${frameDef.nameHi} (${frameDef.dimension}) — फ्रेम बदलने के लिए क्लिक करें`}
+                  >
+                    <div
+                      className={`w-20 h-20 sm:w-24 sm:h-24 overflow-hidden bg-slate-900 shadow-2xl relative z-10 ring-1 ring-white/20 ${
+                        isCircle ? 'rounded-full' : ''
+                      }`}
+                    >
+                      <img
+                        src={previewSrc}
+                        alt={fullName}
+                        className="w-full h-full object-cover object-top"
                       />
                     </div>
                     {frameDef.badgeIcon && (
-                      <span className="absolute -bottom-1 -left-1 z-20 w-6 h-6 rounded-full bg-slate-950 border border-amber-400 text-[11px] flex items-center justify-center shadow pointer-events-none">
+                      <span className="absolute -bottom-1 -left-1 z-20 w-6 h-6 rounded-full bg-slate-950/95 border border-amber-400 text-[11px] flex items-center justify-center shadow pointer-events-none">
                         {frameDef.badgeIcon}
                       </span>
                     )}
-                    <span className="absolute -top-1 -right-1 z-20 px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[8.5px] font-black border border-slate-950 shadow pointer-events-none">
+                    <span className="absolute -top-1 -right-1 z-20 px-1.5 py-0.5 rounded-md bg-amber-400 text-slate-950 text-[8.5px] font-black border border-slate-950 shadow pointer-events-none">
                       {frameDef.dimension}
                     </span>
+                  </div>
+                  <div className="text-center text-[10.5px] text-slate-300 font-semibold max-w-[160px] truncate">
+                    <span>{shapeInfo.icon}</span>{' '}
+                    <span className="text-amber-300">{frameDef.nameHi}</span>
                   </div>
                 </div>
               );
             })()}
 
-            <div className="flex-1 space-y-2 w-full">
+            <div className="flex-1 space-y-2.5 w-full">
               {isEditing ? (
                 <>
                   <SmartFileUpload
@@ -493,12 +589,93 @@ export const ProfileEditSection: React.FC<ProfileEditSectionProps> = ({
                   </div>
                 </>
               ) : (
-                <div className="text-slate-400 text-xs">
-                  फोटो बदलने के लिए ऊपर दिए गए <strong className="text-amber-300">"डिटेल्स एडिट करें"</strong> बटन पर क्लिक करें।
+                <div className="space-y-2 text-slate-300 text-xs bg-slate-900/60 border border-slate-800/80 rounded-xl p-3">
+                  <p>
+                    आप ऊपर दिए <strong className="text-amber-300">"फ्रेम बदलें"</strong> बटन से अपना लाइव 3D/4D/8D/16D फ्रेम कभी भी 1-क्लिक में बदल सकते हैं।
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    फोटो, नाम, @username, मोबाइल या बैंक/UPI विवरण बदलने के लिए ऊपर दाईं ओर <strong className="text-amber-300">"डिटेल्स एडिट करें"</strong> पर क्लिक करें।
+                  </p>
                 </div>
               )}
             </div>
           </div>
+
+          {/* Inline Frame Selector Drawer inside Profile Details */}
+          {showInlineFramePicker && (
+            <div className="pt-3 border-t border-slate-800 space-y-3 animate-fadeIn">
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 custom-scrollbar">
+                {[
+                  { id: 'all', label: `सभी (${PROFILE_FRAMES.length})` },
+                  { id: '16d', label: '16D क्वांटम' },
+                  { id: '8d', label: '8D होलो' },
+                  { id: '4d', label: '4D ग्लो' },
+                  { id: 'shapes', label: 'अलग शेप्स' },
+                  { id: 'plan', label: '7 प्लान VIP' },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setInlineFrameFilter(tab.id as typeof inlineFrameFilter)}
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition ${
+                      inlineFrameFilter === tab.id
+                        ? 'bg-amber-400 text-slate-950 font-black'
+                        : 'bg-slate-900 text-slate-300 hover:text-white border border-slate-800'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 max-h-64 overflow-y-auto pr-1 custom-scrollbar">
+                {PROFILE_FRAMES.filter((f) => {
+                  if (inlineFrameFilter === 'all') return true;
+                  if (inlineFrameFilter === '16d') return f.dimension === '16D';
+                  if (inlineFrameFilter === '8d') return f.dimension === '8D';
+                  if (inlineFrameFilter === '4d') return f.dimension === '4D';
+                  if (inlineFrameFilter === 'shapes') return f.shape !== 'circle';
+                  if (inlineFrameFilter === 'plan') return f.id.includes('plan-');
+                  return true;
+                }).map((f) => {
+                  const isActive = selectedFrameId === f.id;
+                  const isCirc = f.shape === 'circle';
+                  const previewImg = resolveUserAvatarUrl(
+                    { photoUrl: photoUrl || user.photoUrl, googleDrivePhotoLink: googleDrivePhotoLink || user.googleDrivePhotoLink },
+                    PRESET_AVATARS[0].url
+                  );
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => void handleInstantFrameApply(f.id)}
+                      className={`p-2.5 rounded-xl border text-center transition cursor-pointer flex flex-col items-center gap-2 ${
+                        isActive
+                          ? 'bg-amber-500/15 border-amber-400 ring-1 ring-amber-400/50'
+                          : 'bg-slate-900/70 hover:bg-slate-900 border-slate-800 hover:border-slate-700'
+                      }`}
+                    >
+                      <div
+                        className={`relative p-[2.5px] flex items-center justify-center frame-bezel-tight ${
+                          isCirc ? 'rounded-full' : ''
+                        } ${f.cssClass || f.effectClass}`}
+                      >
+                        <div className={`w-12 h-12 overflow-hidden bg-slate-950 relative z-10 ${isCirc ? 'rounded-full' : ''}`}>
+                          <img src={previewImg} alt={f.name} className="w-full h-full object-cover object-top" />
+                        </div>
+                      </div>
+                      <div className="w-full">
+                        <div className="text-[10.5px] font-black text-white truncate">{f.nameHi}</div>
+                        <div className="text-[9.5px] text-slate-400 font-semibold">
+                          {SHAPE_LABELS[f.shape].icon} {f.dimension} {isActive ? '· सक्रिय' : ''}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* SECTION 3: PERSONAL INFORMATION GRID */}

@@ -1,7 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { UserProfile } from '../types';
 import { IDCardGenerator } from './IDCardGenerator';
-import { getReferralLinks, getSponsorUserAsync, OFFICIAL_ROOT_SPONSOR_USER } from '../services/userService';
+import {
+  getReferralLinks,
+  getSponsorUserAsync,
+  resolveUserAvatarUrl,
+  hasRealCustomAvatar,
+  isDefaultAiAvatarUrl,
+  OFFICIAL_ROOT_SPONSOR_USER,
+} from '../services/userService';
 import { 
   ShieldCheck, 
   UserCheck, 
@@ -45,7 +52,7 @@ export const SponsorCardModal: React.FC<SponsorCardModalProps> = ({
     if (!lookupKey) return;
 
     const hydrateRealSponsorPhoto = async () => {
-      if (sponsorUser?.photoUrl && sponsorUser.photoUrl.trim()) {
+      if (hasRealCustomAvatar(sponsorUser) && sponsorUser?.photoUrl && !isDefaultAiAvatarUrl(sponsorUser.photoUrl)) {
         return;
       }
       try {
@@ -53,10 +60,12 @@ export const SponsorCardModal: React.FC<SponsorCardModalProps> = ({
           const mediaRes = await fetch(`/api/users/${encodeURIComponent(sponsorUser.userId)}/media`);
           if (mediaRes.ok) {
             const mediaData = await mediaRes.json().catch(() => null);
-            if (active && mediaData?.photoUrl && String(mediaData.photoUrl).trim()) {
+            const fetchedPhoto = mediaData?.photoUrl ? String(mediaData.photoUrl).trim() : '';
+            if (active && fetchedPhoto && !isDefaultAiAvatarUrl(fetchedPhoto)) {
               setResolvedSponsor((prev) => ({
                 ...(prev || sponsorUser),
-                photoUrl: String(mediaData.photoUrl).trim(),
+                photoUrl: fetchedPhoto,
+                ...(mediaData?.googleDrivePhotoLink ? { googleDrivePhotoLink: mediaData.googleDrivePhotoLink } : {}),
               }));
               return;
             }
@@ -81,10 +90,9 @@ export const SponsorCardModal: React.FC<SponsorCardModalProps> = ({
   const effectiveId = (activeSponsor?.userId || sponsorId || 'IOIS999VK01').trim().toUpperCase();
   const links = getReferralLinks(effectiveId, activeSponsor?.username);
   const showSponsorPhoto = activeSponsor?.privacySettings?.showPhoto ?? true;
-  const displaySponsorAvatar =
-    showSponsorPhoto && activeSponsor?.photoUrl && activeSponsor.photoUrl.trim()
-      ? activeSponsor.photoUrl.trim()
-      : OFFICIAL_ROOT_SPONSOR_USER.photoUrl;
+  const displaySponsorAvatar = showSponsorPhoto
+    ? resolveUserAvatarUrl(activeSponsor, OFFICIAL_ROOT_SPONSOR_USER.photoUrl)
+    : OFFICIAL_ROOT_SPONSOR_USER.photoUrl;
 
   const handleCopyValue = async (text: string, key: 'id' | 'id_link' | 'uname_link') => {
     try {
@@ -131,8 +139,11 @@ export const SponsorCardModal: React.FC<SponsorCardModalProps> = ({
               <img
                 src={displaySponsorAvatar}
                 alt={activeSponsor?.fullName || 'Verified Sponsor'}
+                referrerPolicy="no-referrer"
                 onError={(e) => {
-                  (e.currentTarget as HTMLImageElement).src = OFFICIAL_ROOT_SPONSOR_USER.photoUrl;
+                  if (e.currentTarget.src !== OFFICIAL_ROOT_SPONSOR_USER.photoUrl) {
+                    e.currentTarget.src = OFFICIAL_ROOT_SPONSOR_USER.photoUrl;
+                  }
                 }}
                 className="w-full h-full object-cover object-top"
               />

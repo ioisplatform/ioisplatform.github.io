@@ -12,7 +12,7 @@ interface DashboardModalProps {
   onOpenLogin?: () => void;
   onOpenSponsorAddMember?: (planId?: number) => void;
   onOpenPublicProfile?: (userOrHandle: UserProfile | string) => void;
-  initialDashboardTab?: 'referral' | 'idcard' | 'chat' | 'iois_chat' | 'posters' | 'marketing' | 'profile' | 'support';
+  initialDashboardTab?: 'referral' | 'referral_tree' | 'successful_referrals' | 'idcard' | 'chat' | 'iois_chat' | 'posters' | 'marketing' | 'profile' | 'support';
 }
 
 export const DashboardModal: React.FC<DashboardModalProps> = ({
